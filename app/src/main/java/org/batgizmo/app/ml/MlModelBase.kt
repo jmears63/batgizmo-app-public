@@ -91,7 +91,7 @@ data class MlModelDescriptor(
      */
     val liveSystem: Boolean = false,
     /**
-     * When true, the STFT stage emits unnormalized |X| and BatFilterCNN
+     * When true, the STFT stage emits unnormalized |X| and BatFilterNet
      * applies own PCEN. From family.json `preprocess.pcen`; omitted means
      * false.
      */
@@ -102,6 +102,15 @@ data class MlModelDescriptor(
      * `preprocess.subtractNoiseBaseline`; omitted means false.
      */
     val subtractNoiseBaseline: Boolean = false,
+    /**
+     * Sigma, in spectrogram bins, of the separable Gaussian blur applied
+     * along frequency after the other preprocessing. From family.json
+     * `preprocess.gaussianSigmaFreqBins`; omitted or 0 means no blur on
+     * that axis.
+     */
+    val gaussianSigmaFreqBins: Float = 0f,
+    /** Like [gaussianSigmaFreqBins], along time (`gaussianSigmaTimeBins`). */
+    val gaussianSigmaTimeBins: Float = 0f,
 ) {
     /** Stable label keys; computed once (BirdNET has ~6.5k classes). */
     val labelKeys: List<String> = labelCatalog.map { it.key }

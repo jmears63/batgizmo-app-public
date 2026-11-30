@@ -49,10 +49,10 @@ data class MlDetection(
     /** Stable catalog key (scientific / first label column). */
     val labelKey: String = label,
     /**
-     * Spectrogram presence-peak FmaxE in Hz, when this detection is a chirp.
-     * Null for classifiers that do not report it.
+     * Spectrogram presence-peak heterodyne reference in Hz, when this
+     * detection is a chirp. Null for classifiers that do not report it.
      */
-    val fmaxeHz: Float? = null,
+    val hetref: Float? = null,
     /** Seconds from the analysed window start to this chirp's centre. */
     val timeSec: Double? = null,
     /** Presence time-bin index, when this detection is a spectrogram chirp. */

@@ -1,6 +1,0 @@
-{
-  "id": "batcnn/heatmap",
-  "displayName": "Heatmap",
-  "model": "BatFilterCNN.tflite",
-  "labels": "labels.json"
-}

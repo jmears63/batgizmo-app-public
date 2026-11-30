@@ -1,0 +1,6 @@
+{
+  "id": "batfilternet/heatmap",
+  "displayName": "Heatmap",
+  "model": "model.tflite",
+  "labels": "labels.json"
+}

@@ -1,0 +1,116 @@
+{
+  "checkpoint": "/home/jmears/src/BatFilterNet/built_artifacts/build-2026-11-29_171335/model.pt",
+  "converter": "litert_torch",
+  "tflite": "/home/jmears/src/BatFilterNet/built_artifacts/build-2026-11-29_171335/model.tflite",
+  "network": "unet",
+  "freq_head_bins": 227,
+  "nyquist_hz": 128000.0,
+  "f_min_hz": 15000.0,
+  "sample_rate_hz": 256000,
+  "chirp_types": [
+    "hockeystick",
+    "qcf",
+    "staple",
+    "sigmoid"
+  ],
+  "freq_scale_hz": 100000.0,
+  "pulse_length_scale_s": 0.01,
+  "peak_nms_kernel": 5,
+  "peak_min_confidence": 0.1,
+  "input": {
+    "name": "spectrogram",
+    "dtype": "float32",
+    "shape": [
+      1,
+      1,
+      227,
+      497
+    ],
+    "sample_rate_hz": 256000,
+    "duration_s": 0.25,
+    "n_fft": 512,
+    "hop_length": 128,
+    "f_min_hz": 15000.0,
+    "min_bin_khz": 15.0,
+    "sigma_f_bins": 1.0,
+    "sigma_t_bins": 1.0,
+    "note": "Training spectrogram layout (PCEN / noise-baseline / anisotropic Gaussian as in config.json); bins below f_min_hz already removed."
+  },
+  "outputs": [
+    {
+      "name": "type_probs",
+      "dtype": "float32",
+      "shape": [
+        1,
+        4,
+        227,
+        497
+      ],
+      "chirp_types": [
+        "hockeystick",
+        "qcf",
+        "staple",
+        "sigmoid"
+      ],
+      "note": "Sigmoid type occupancy. Shape (batch, C, freq, time). Channel order is chirp_types. Frequency of row i is (k0 + i) * sample_rate_hz / n_fft, with k0 the first bin at or above f_min_hz. Time of column j is (j + 0.5) * hop_length / sample_rate_hz."
+    },
+    {
+      "name": "centre_probs",
+      "dtype": "float32",
+      "shape": [
+        1,
+        4,
+        227,
+        497
+      ],
+      "chirp_types": [
+        "hockeystick",
+        "qcf",
+        "staple",
+        "sigmoid"
+      ],
+      "note": "Sigmoid centre-map probabilities. Shape (batch, C, freq, time). Channel order is chirp_types. Frequency of row i is (k0 + i) * sample_rate_hz / n_fft, with k0 the first bin at or above f_min_hz. Time of column j is (j + 0.5) * hop_length / sample_rate_hz."
+    },
+    {
+      "name": "centre_peaks",
+      "dtype": "float32",
+      "shape": [
+        1,
+        4,
+        227,
+        497
+      ],
+      "chirp_types": [
+        "hockeystick",
+        "qcf",
+        "staple",
+        "sigmoid"
+      ],
+      "note": "Centre probability after 5\u00d75 non-maximum suppression, kept only where it exceeds peak_min_confidence; other cells are 0. Shape (batch, C, freq, time). Channel order is chirp_types. Frequency of row i is (k0 + i) * sample_rate_hz / n_fft, with k0 the first bin at or above f_min_hz. Time of column j is (j + 0.5) * hop_length / sample_rate_hz."
+    },
+    {
+      "name": "length_s",
+      "dtype": "float32",
+      "shape": [
+        1,
+        4,
+        227,
+        497
+      ],
+      "chirp_types": [
+        "hockeystick",
+        "qcf",
+        "staple",
+        "sigmoid"
+      ],
+      "note": "Chirp length in seconds (length head times pulse_length_scale_s, clamped at 0). Read it at the nonzero centre_peaks cells. Shape (batch, C, freq, time). Channel order is chirp_types. Frequency of row i is (k0 + i) * sample_rate_hz / n_fft, with k0 the first bin at or above f_min_hz. Time of column j is (j + 0.5) * hop_length / sample_rate_hz."
+    }
+  ],
+  "note": "Input must use the same spectrogram transform as training (PCEN, noise baseline, anisotropic Gaussian). Outputs stop before the Python peak list: flatten the nonzero centre_peaks cells, then apply top-N, drop peaks within PEAK_EDGE_MARGIN_S of either end of the clip, and apply time-overlap removal (BatFilterNet.postprocess.select_peaks).",
+  "example_input_shape": [
+    1,
+    1,
+    227,
+    497
+  ]
+}

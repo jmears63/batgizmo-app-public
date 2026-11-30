@@ -122,13 +122,6 @@ class FileWriter(
             return code
         }
 
-        /** One Auto Id detection used when building GUANO [Species Auto ID]. */
-        data class SpeciesAutoIdHit(
-            val windowStartEpochSec: Double,
-            val labelKey: String,
-            val confidence: Float,
-        )
-
         /** True if two window-start epochs refer to the same analysed window (~1 ms). */
         fun sameClassifierWindowStart(a: Double, b: Double): Boolean =
             abs(a - b) < 1e-3
@@ -187,6 +180,13 @@ class FileWriter(
             else -> TriggerType.AUTO_ENERGY
         }
     }
+
+    /** One Auto Id detection used when building GUANO [Species Auto ID]. */
+    data class SpeciesAutoIdHit(
+        val windowStartEpochSec: Double,
+        val labelKey: String,
+        val confidence: Float,
+    )
 
     enum class TriggerType(val value: Int, val str: String) {
         OFF(0, "OFF"),

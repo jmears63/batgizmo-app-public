@@ -58,18 +58,26 @@ class SpectrogramModelTest {
     }
 
     @Test
-    fun presenceOutputIsTheNamedTensorNotTheTypeScores() {
-        val names = listOf("fmaxe_hz", "presence_prob", "type_prob")
+    fun resolveOutputsPrefersSemanticNames() {
+        val names = listOf(
+            "fmaxe_hz", "presence_prob", "type_prob", "pulse_length_s",
+        )
         val shapes = listOf(
             intArrayOf(1, 155),
             intArrayOf(1, 155),
             intArrayOf(1, 4, 155),
+            intArrayOf(1, 155),
         )
-        assertEquals(1, presenceOutputIndex(names, shapes, labelCount = 155))
+        val resolved = resolveSpectrogramOutputs(names, shapes, labelCount = 155)
+        assertEquals(1, resolved.presenceIndex)
+        assertEquals(0, resolved.fmaxeIndex)
+        assertEquals(3, resolved.pulseLengthIndex)
+        assertEquals(2, resolved.typeProbIndex)
+        assertEquals(null, resolved.hetrefLowIndex)
     }
 
     @Test
-    fun presenceOutputFallsBackToFirstVector() {
+    fun resolveOutputsFallsBackToExportOrderWhenUnnamed() {
         val names = listOf("", "", "", "")
         val shapes = listOf(
             intArrayOf(1, 155),
@@ -77,76 +85,60 @@ class SpectrogramModelTest {
             intArrayOf(1, 155),
             intArrayOf(1, 4, 155),
         )
-        assertEquals(0, presenceOutputIndex(names, shapes, labelCount = 155))
+        val resolved = resolveSpectrogramOutputs(names, shapes, labelCount = 155)
+        assertEquals(0, resolved.presenceIndex)
+        assertEquals(1, resolved.fmaxeIndex)
+        assertEquals(2, resolved.pulseLengthIndex)
+        assertEquals(3, resolved.typeProbIndex)
     }
 
     @Test
-    fun fmaxeOutputIsTheNamedTensor() {
-        val names = listOf("presence_prob", "pulse_length_s", "fmaxe_hz", "type_prob")
-        val shapes = listOf(
-            intArrayOf(1, 155),
-            intArrayOf(1, 155),
-            intArrayOf(1, 155),
-            intArrayOf(1, 4, 155),
+    fun resolveOutputsLeavesHeadsUnresolvedForTypeHeatmapOnlyGraph() {
+        val resolved = resolveSpectrogramOutputs(
+            names = listOf("type_probs"),
+            shapes = listOf(intArrayOf(1, 4, 227, 497)),
+            labelCount = 155,
         )
-        assertEquals(
-            2,
-            fmaxeOutputIndex(names, shapes, labelCount = 155, presenceIndex = 0),
-        )
+        assertEquals(null, resolved.presenceIndex)
+        assertEquals(null, resolved.fmaxeIndex)
+        assertEquals(null, resolved.pulseLengthIndex)
+        assertEquals(null, resolved.typeProbIndex)
+        assertEquals(null, resolved.hetrefLowIndex)
+        assertEquals(null, resolved.hetrefHighIndex)
+        assertEquals(null, resolved.hetrefMidIndex)
     }
 
     @Test
-    fun fmaxeOutputFollowsPresenceWhenUnnamed() {
-        val names = listOf("", "", "", "")
-        val shapes = listOf(
-            intArrayOf(1, 155),
-            intArrayOf(1, 155),
-            intArrayOf(1, 155),
-            intArrayOf(1, 4, 155),
+    fun heatmapGraphReadsOnlyCentrePeaksAndLength() {
+        val heatmap = intArrayOf(1, 4, 227, 497)
+        // litert_torch export names: type_probs, centre_probs, centre_peaks, length_s.
+        val resolved = resolveSpectrogramOutputs(
+            names = listOf("output_0", "output_1", "output_2", "output_3"),
+            shapes = listOf(heatmap, heatmap, heatmap, heatmap),
+            labelCount = 155,
         )
-        assertEquals(
-            1,
-            fmaxeOutputIndex(names, shapes, labelCount = 155, presenceIndex = 0),
-        )
+        assertEquals(2, resolved.centrePeaksIndex)
+        assertEquals(3, resolved.lengthIndex)
+        assertEquals(null, resolved.presenceIndex)
+        assertEquals(setOf(2, 3), resolved.consumedIndices)
     }
 
     @Test
-    fun fmaxeIsShownInKhz() {
-        assertEquals("45.2 kHz", formatFmaxeKhz(45230f))
+    fun heatmapGraphPrefersOutputNamesForCentrePeaksAndLength() {
+        val heatmap = intArrayOf(1, 4, 227, 497)
+        val resolved = resolveSpectrogramOutputs(
+            names = listOf("length_s", "centre_peaks", "type_probs", "centre_probs"),
+            shapes = listOf(heatmap, heatmap, heatmap, heatmap),
+            labelCount = 155,
+        )
+        assertEquals(1, resolved.centrePeaksIndex)
+        assertEquals(0, resolved.lengthIndex)
+        assertEquals(setOf(0, 1), resolved.consumedIndices)
     }
 
     @Test
-    fun pulseLengthOutputIsTheNamedTensor() {
-        val names = listOf("presence_prob", "fmaxe_hz", "pulse_length_s", "type_prob")
-        val shapes = listOf(
-            intArrayOf(1, 155),
-            intArrayOf(1, 155),
-            intArrayOf(1, 155),
-            intArrayOf(1, 4, 155),
-        )
-        assertEquals(
-            2,
-            pulseLengthOutputIndex(
-                names, shapes, labelCount = 155, presenceIndex = 0, fmaxeIndex = 1,
-            ),
-        )
-    }
-
-    @Test
-    fun pulseLengthOutputIsTheRemainingPerBinVectorWhenUnnamed() {
-        val names = listOf("", "", "", "")
-        val shapes = listOf(
-            intArrayOf(1, 155),
-            intArrayOf(1, 155),
-            intArrayOf(1, 155),
-            intArrayOf(1, 4, 155),
-        )
-        assertEquals(
-            2,
-            pulseLengthOutputIndex(
-                names, shapes, labelCount = 155, presenceIndex = 0, fmaxeIndex = 1,
-            ),
-        )
+    fun hetrefIsShownInKhz() {
+        assertEquals("45.2 kHz", formatHetrefKhz(45230f))
     }
 
     @Test
@@ -166,28 +158,28 @@ class SpectrogramModelTest {
         val silent = FloatArray(5)
         assertEquals(
             listOf(2),
-            batFilterCnnSpectrogramChirps(
+            batFilterNetSpectrogramChirps(
                 floatArrayOf(0.9f, 0.1f, 0.4f, 0.1f, 0.9f),
                 fmaxe, silent, durationSec = 1.0, threshold = 0.05f,
             ).map { it.binIndex },
         )
         assertEquals(
             emptyList<Int>(),
-            batFilterCnnSpectrogramChirps(
+            batFilterNetSpectrogramChirps(
                 floatArrayOf(0f, 0.4f, 0.4f, 0f, 0f),
                 fmaxe, silent, durationSec = 1.0, threshold = 0.05f,
             ).map { it.binIndex },
         )
         assertEquals(
             listOf(1),
-            batFilterCnnSpectrogramChirps(
+            batFilterNetSpectrogramChirps(
                 floatArrayOf(0f, 0.05f, 0f, 0f, 0f),
                 fmaxe, silent, durationSec = 1.0, threshold = 0.05f,
             ).map { it.binIndex },
         )
         assertEquals(
             emptyList<Int>(),
-            batFilterCnnSpectrogramChirps(
+            batFilterNetSpectrogramChirps(
                 floatArrayOf(0f, 0.049f, 0f, 0f, 0f),
                 fmaxe, silent, durationSec = 1.0, threshold = 0.05f,
             ).map { it.binIndex },
@@ -203,11 +195,11 @@ class SpectrogramModelTest {
         presence[5] = 0.4f
         val fmaxe = FloatArray(nBins) { 10_000f * (it + 1) }
         val pulses = FloatArray(nBins) { 0.30f }
-        val chirps = batFilterCnnSpectrogramChirps(presence, fmaxe, pulses, 1.0, 0.05f)
+        val chirps = batFilterNetSpectrogramChirps(presence, fmaxe, pulses, 1.0, 0.05f)
         assertEquals(1, chirps.size)
         assertEquals(3, chirps[0].binIndex)
         assertEquals(3.5 / 9.0, chirps[0].timeSec, 0.0)
-        assertEquals(40_000f, chirps[0].fmaxeHz, 0f)
+        assertEquals(40_000f, chirps[0].hetrefHz, 0f)
         assertEquals(0.9f, chirps[0].presence, 0f)
     }
 
@@ -219,9 +211,94 @@ class SpectrogramModelTest {
         presence[6] = 0.5f
         val fmaxe = FloatArray(nBins) { 10_000f * (it + 1) }
         val pulses = FloatArray(nBins)
-        val chirps = batFilterCnnSpectrogramChirps(presence, fmaxe, pulses, 1.0, 0.05f)
+        val chirps = batFilterNetSpectrogramChirps(presence, fmaxe, pulses, 1.0, 0.05f)
         assertEquals(listOf(4), chirps.map { it.binIndex })
-        assertEquals(50_000f, chirps[0].fmaxeHz, 0f)
+        assertEquals(50_000f, chirps[0].hetrefHz, 0f)
+    }
+
+    @Test
+    fun exportOutputOrderFollowsTrailingIndex() {
+        // Native indices shuffled; trailing _N matches BatFilterNet export order.
+        val names = listOf(
+            "output_3",
+            "output_0",
+            "output_1",
+            "output_2",
+            "output_4",
+            "output_5",
+            "output_6",
+        )
+        assertEquals(listOf(1, 2, 3, 0, 4, 5, 6), sortedExportOutputOrder(names))
+        val shapes = listOf(
+            intArrayOf(1, 4, 155), // type at native index 0
+            intArrayOf(1, 155),
+            intArrayOf(1, 155),
+            intArrayOf(1, 155),
+            intArrayOf(1, 155),
+            intArrayOf(1, 155),
+            intArrayOf(1, 155),
+        )
+        val resolved = resolveSpectrogramOutputs(names, shapes, labelCount = 155)
+        assertEquals(1, resolved.presenceIndex)
+        assertEquals(2, resolved.fmaxeIndex)
+        assertEquals(3, resolved.pulseLengthIndex)
+        assertEquals(0, resolved.typeProbIndex)
+        assertEquals(4, resolved.hetrefLowIndex)
+        assertEquals(5, resolved.hetrefHighIndex)
+        assertEquals(6, resolved.hetrefMidIndex)
+    }
+
+    @Test
+    fun hetrefFieldMatchesBatFilterNetTypeRules() {
+        assertEquals(HetrefField.Low, hetrefFieldForType("hockeystick"))
+        assertEquals(HetrefField.Low, hetrefFieldForType("qcf"))
+        assertEquals(HetrefField.High, hetrefFieldForType("staple"))
+        assertEquals(HetrefField.Mid, hetrefFieldForType("sigmoid"))
+    }
+
+    @Test
+    fun hetrefAtBinPicksTypeSelectedSeries() {
+        val nBins = 3
+        val nTypes = 4
+        // Channel-major type probs: staple wins at bin 1.
+        val typeProb = FloatArray(nTypes * nBins)
+        typeProb[0 * nBins + 1] = 0.1f
+        typeProb[1 * nBins + 1] = 0.2f
+        typeProb[2 * nBins + 1] = 0.9f
+        typeProb[3 * nBins + 1] = 0.3f
+        val low = floatArrayOf(11f, 12f, 13f)
+        val high = floatArrayOf(21f, 22f, 23f)
+        val mid = floatArrayOf(31f, 32f, 33f)
+        val fmaxe = floatArrayOf(41f, 42f, 43f)
+        assertEquals(
+            22f,
+            hetrefAtBin(
+                bin = 1,
+                nBins = nBins,
+                nTypes = nTypes,
+                typeProb = typeProb,
+                hetrefLowHz = low,
+                hetrefHighHz = high,
+                hetrefMidHz = mid,
+                fmaxeHz = fmaxe,
+            ),
+            0f,
+        )
+        // No type head → FmaxE fallback.
+        assertEquals(
+            42f,
+            hetrefAtBin(
+                bin = 1,
+                nBins = nBins,
+                nTypes = 0,
+                typeProb = FloatArray(0),
+                hetrefLowHz = low,
+                hetrefHighHz = high,
+                hetrefMidHz = mid,
+                fmaxeHz = fmaxe,
+            ),
+            0f,
+        )
     }
 
     @Test
@@ -235,7 +312,7 @@ class SpectrogramModelTest {
             presence[peak] = 0.8f
             val pulses = FloatArray(nBins)
             pulses[peak] = pulseLength
-            return batFilterCnnSpectrogramChirps(presence, fmaxe, pulses, duration, 0.05f)
+            return batFilterNetSpectrogramChirps(presence, fmaxe, pulses, duration, 0.05f)
                 .map { it.binIndex }
         }
 
@@ -257,7 +334,7 @@ class SpectrogramModelTest {
         pulses[20] = 0.10f
         assertEquals(
             listOf(20),
-            batFilterCnnSpectrogramChirps(presence, fmaxe, pulses, duration, 0.05f).map { it.binIndex },
+            batFilterNetSpectrogramChirps(presence, fmaxe, pulses, duration, 0.05f).map { it.binIndex },
         )
     }
 }

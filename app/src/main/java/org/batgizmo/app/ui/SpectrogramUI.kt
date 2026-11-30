@@ -488,7 +488,7 @@ class SpectrogramUI(
 
         /**
          * Tracked heterodyne: keep the spectrogram cursor on the LO.
-         * Auto uses the activity tracker; smart uses BatCNN FmaxE.
+         * Auto uses the activity tracker; smart uses BatFilterNet FmaxE.
          */
         LaunchedEffect(Unit) {
             model.autoHeterodyneRefkHzFlow.collectLatest { refkHz ->

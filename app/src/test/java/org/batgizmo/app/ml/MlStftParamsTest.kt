@@ -136,26 +136,30 @@ class MlStftParamsTest {
     }
 
     @Test
-    fun liveBatcnnClipIs310FramesAnd155PresenceBins() {
+    fun liveBatFilterNetClipIs497FramesAnd227FreqBins() {
         val root = listOf(
-            File("src/main/assets/ml/batfiltercnn"),
-            File("app/src/main/assets/ml/batfiltercnn"),
+            File("src/main/assets/ml/batfilternet"),
+            File("app/src/main/assets/ml/batfilternet"),
         ).first { File(it, "family.json").isFile }
         val family = JSONObject(File(root, "family.json").readText())
         val stft = MlStftParams.fromJsonOrNull(family)!!
         val windowSamples = family.getInt("windowSamples")
         assertEquals(64_000, windowSamples)
-        assertEquals(205, stft.hopSamples)
+        assertEquals(128, stft.hopSamples)
         assertEquals(30, stft.firstFrequencyBin)
-        assertEquals(310, stft.nFrames(windowSamples))
+        assertEquals(497, stft.nFrames(windowSamples))
         assertEquals(227, stft.keptFreqBins())
         val preprocess = family.getJSONObject("preprocess")
         assertEquals(true, preprocess.optBoolean("pcen", false))
         assertEquals(true, preprocess.optBoolean("subtractNoiseBaseline", false))
+        // Training blurs with sigma_f_bins = sigma_t_bins = 1.
+        assertEquals(1.0, preprocess.getDouble("gaussianSigmaFreqBins"), 0.0)
+        assertEquals(1.0, preprocess.getDouble("gaussianSigmaTimeBins"), 0.0)
         val labels = JSONObject(
             File(root, "variants/filter/labels.json").readText()
         ).getJSONArray("labels")
-        assertEquals(155, labels.length())
+        // One label per time column of the heatmap outputs.
+        assertEquals(497, labels.length())
     }
 
     @Test(expected = IllegalArgumentException::class)

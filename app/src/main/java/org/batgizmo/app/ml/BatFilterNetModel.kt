@@ -30,12 +30,12 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
- * BatFilterCNN (live-system heatmap) specialisation of [SpectrogramModel].
+ * BatFilterNet (live-system heatmap) specialisation of [SpectrogramModel].
  *
- * Generic spectrogram TFLite behaviour stays on the parent; BatFilterCNN-
+ * Generic spectrogram TFLite behaviour stays on the parent; BatFilterNet-
  * specific behaviour belongs here. Not thread-safe.
  */
-class BatFilterCNNModel(
+class BatFilterNetModel(
     assets: AssetManager,
     descriptor: MlModelDescriptor,
     numThreads: Int = DEFAULT_TFLITE_NUM_THREADS,
@@ -43,20 +43,39 @@ class BatFilterCNNModel(
 
     private val pcenCoeff = pcenSmoothCoeff(sampleRateHz.toFloat())
 
+    /**
+     * Scale applied to the unnormalized |X| before PCEN. Training takes
+     * scipy's `stft` magnitude, which divides by the window sum, then
+     * multiplies by 2**31. A periodic Hann window sums to `fftSize / 2`.
+     */
+    private val pcenInputScale: Double =
+        PCEN_AUDIO_SCALE / (requireNotNull(descriptor.stft).fftSize / 2.0)
+
+    /**
+     * Same order as training: PCEN, per-band baseline subtraction, then the
+     * Gaussian blur.
+     */
     override fun preprocessSpectrogram(
         values: FloatArray,
         nFrames: Int,
         nFreqBins: Int,
     ): FloatArray {
-        if (!descriptor.pcen && !descriptor.subtractNoiseBaseline) return values
+        val sigmaFreq = descriptor.gaussianSigmaFreqBins
+        val sigmaTime = descriptor.gaussianSigmaTimeBins
+        if (!descriptor.pcen && !descriptor.subtractNoiseBaseline &&
+            sigmaFreq <= 0f && sigmaTime <= 0f
+        ) {
+            return values
+        }
         // When PCEN is on, the shared STFT already emits unnormalized |X|.
         val out = values.copyOf()
         if (descriptor.pcen) {
-            pcenMagnitudeInPlace(out, nFrames, nFreqBins, pcenCoeff)
+            pcenMagnitudeInPlace(out, nFrames, nFreqBins, pcenCoeff, pcenInputScale)
         }
         if (descriptor.subtractNoiseBaseline) {
             subtractBandMeanInPlace(out, nFrames, nFreqBins)
         }
+        gaussianBlurInPlace(out, nFrames, nFreqBins, sigmaFreq, sigmaTime)
         return out
     }
 
@@ -72,13 +91,13 @@ class BatFilterCNNModel(
      */
     override fun spectrogramChirps(
         presence: FloatArray,
-        fmaxeHz: FloatArray,
+        hetrefHz: FloatArray,
         pulseLengthS: FloatArray,
         durationSec: Double,
         threshold: Float,
     ): List<SpectrogramChirp> =
-        batFilterCnnSpectrogramChirps(
-            presence, fmaxeHz, pulseLengthS, durationSec, threshold,
+        batFilterNetSpectrogramChirps(
+            presence, hetrefHz, pulseLengthS, durationSec, threshold,
         )
 }
 
@@ -114,14 +133,15 @@ internal fun pcenSmoothCoeff(sampleRateHz: Float): Float {
  *
  * [values] is frame-major (`frame * nFreqBins + bin`), non-negative
  * unnormalized |STFT| from the native STFT PCEN path. Multiplies by
- * 2**31, then applies librosa's default gain, bias, power, and eps.
- * The smoother starts from librosa's unit-step state of 1.
+ * [inputScale] (default 2**31), then applies librosa's default gain, bias,
+ * power, and eps. The smoother starts from librosa's unit-step state of 1.
  */
 internal fun pcenMagnitudeInPlace(
     values: FloatArray,
     nFrames: Int,
     nFreqBins: Int,
     coeff: Float,
+    inputScale: Double = PCEN_AUDIO_SCALE,
 ) {
     require(values.size == nFrames * nFreqBins) {
         "spectrogram size ${values.size} != $nFrames * $nFreqBins"
@@ -136,7 +156,7 @@ internal fun pcenMagnitudeInPlace(
     for (frame in 0 until nFrames) {
         val base = frame * nFreqBins
         for (bin in 0 until nFreqBins) {
-            scaledFrame[bin] = values[base + bin].toDouble() * PCEN_AUDIO_SCALE
+            scaledFrame[bin] = values[base + bin].toDouble() * inputScale
             state[bin] = coeff * scaledFrame[bin] + oneMinusB * state[bin]
             val agc = exp(-PCEN_GAIN * (logEps + ln(1.0 + state[bin] / PCEN_EPS)))
             values[base + bin] = (
@@ -173,6 +193,93 @@ internal fun subtractBandMeanInPlace(
     }
 }
 
+// scipy.ndimage.gaussian_filter1d default: kernel radius is int(4 * sigma + 0.5).
+private const val GAUSSIAN_TRUNCATE = 4.0
+
+/** Normalized Gaussian kernel as built by scipy.ndimage.gaussian_filter1d. */
+internal fun gaussianKernel(sigma: Double): DoubleArray {
+    require(sigma > 0.0) { "sigma $sigma must be > 0" }
+    val radius = (GAUSSIAN_TRUNCATE * sigma + 0.5).toInt()
+    val kernel = DoubleArray(2 * radius + 1) {
+        val x = (it - radius).toDouble()
+        exp(-0.5 * x * x / (sigma * sigma))
+    }
+    val sum = kernel.sum()
+    for (i in kernel.indices) kernel[i] /= sum
+    return kernel
+}
+
+/**
+ * Index into a line of [n] samples under scipy's `reflect` mode, where the
+ * edge sample repeats: `d c b a | a b c d | d c b a`.
+ */
+private fun reflectIndex(i: Int, n: Int): Int {
+    val period = 2 * n
+    val m = ((i % period) + period) % period
+    return if (m < n) m else period - 1 - m
+}
+
+/**
+ * Convolve each line of [values] with [kernel], reflecting at the ends.
+ * Line `l` starts at `l * lineStep`; its samples are [elementStep] apart.
+ */
+private fun blurLinesInPlace(
+    values: FloatArray,
+    kernel: DoubleArray,
+    lineCount: Int,
+    lineLength: Int,
+    lineStep: Int,
+    elementStep: Int,
+) {
+    val radius = kernel.size / 2
+    val line = DoubleArray(lineLength)
+    for (l in 0 until lineCount) {
+        val start = l * lineStep
+        for (i in 0 until lineLength) line[i] = values[start + i * elementStep].toDouble()
+        for (i in 0 until lineLength) {
+            var acc = 0.0
+            for (k in kernel.indices) {
+                acc += kernel[k] * line[reflectIndex(i + k - radius, lineLength)]
+            }
+            values[start + i * elementStep] = acc.toFloat()
+        }
+    }
+}
+
+/**
+ * Separable Gaussian blur, matching training's `apply_anisotropic_gaussian`:
+ * [sigmaFreqBins] along frequency, then [sigmaTimeBins] along time, each
+ * skipped when not positive. [values] is frame-major.
+ */
+internal fun gaussianBlurInPlace(
+    values: FloatArray,
+    nFrames: Int,
+    nFreqBins: Int,
+    sigmaFreqBins: Float,
+    sigmaTimeBins: Float,
+) {
+    require(values.size == nFrames * nFreqBins) {
+        "spectrogram size ${values.size} != $nFrames * $nFreqBins"
+    }
+    require(sigmaFreqBins >= 0f && sigmaTimeBins >= 0f) {
+        "gaussian sigmas must be >= 0, got $sigmaFreqBins, $sigmaTimeBins"
+    }
+    if (sigmaFreqBins > 0f) {
+        blurLinesInPlace(
+            values, gaussianKernel(sigmaFreqBins.toDouble()),
+            lineCount = nFrames, lineLength = nFreqBins,
+            lineStep = nFreqBins, elementStep = 1,
+        )
+    }
+    if (sigmaTimeBins > 0f) {
+        blurLinesInPlace(
+            values, gaussianKernel(sigmaTimeBins.toDouble()),
+            lineCount = nFreqBins, lineLength = nFrames,
+            lineStep = 1, elementStep = nFreqBins,
+        )
+    }
+}
+
 /**
  * Peaks this close to either end of the clip are dropped. A longer pulse
  * widens the margin to half its length.
@@ -199,19 +306,20 @@ private fun centreNearWindowEdge(
 }
 
 /**
- * BatFilterCNN smart-heterodyne peak: strongest clear presence peak.
+ * BatFilterNet smart-heterodyne peak: strongest clear presence peak.
+ * [hetrefHz] is already type-selected per bin by [SpectrogramModel.predict].
  * Kept package-visible for unit tests.
  */
-internal fun batFilterCnnSpectrogramChirps(
+internal fun batFilterNetSpectrogramChirps(
     presence: FloatArray,
-    fmaxeHz: FloatArray,
+    hetrefHz: FloatArray,
     pulseLengthS: FloatArray,
     durationSec: Double,
     threshold: Float,
 ): List<SpectrogramChirp> {
     val nBins = presence.size
-    require(fmaxeHz.size == nBins && pulseLengthS.size == nBins) {
-        "presence $nBins, fmaxe ${fmaxeHz.size}, pulse ${pulseLengthS.size}"
+    require(hetrefHz.size == nBins && pulseLengthS.size == nBins) {
+        "presence $nBins, hetref ${hetrefHz.size}, pulse ${pulseLengthS.size}"
     }
     require(durationSec > 0.0) { "clip duration must be > 0" }
     if (nBins < 3) return emptyList()
@@ -234,7 +342,7 @@ internal fun batFilterCnnSpectrogramChirps(
             bestBin,
             binCentreSec(bestBin, nBins, durationSec),
             presence[bestBin],
-            fmaxeHz[bestBin],
+            hetrefHz[bestBin],
         ),
     )
 }

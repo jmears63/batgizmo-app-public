@@ -24,6 +24,7 @@ package org.batgizmo.app.ml
 
 import android.content.res.AssetManager
 import org.tensorflow.lite.DataType
+import timber.log.Timber
 import java.util.Locale
 
 /**
@@ -34,13 +35,12 @@ import java.util.Locale
  * is packed time-major (each frame holds every frequency bin). This class
  * transposes that packing into the graph layout.
  *
- * Every output tensor is returned by [infer]. [predict] returns the
+ * [infer] returns the output tensors the model consumes (see
+ * [SpectrogramOutputIndices.consumedIndices]). [predict] returns the
  * presence-probability map only, already in `[0, 1]`, one value per
- * label. [chirps] turns that series into one chirp per overlapping
- * pulse: the surviving bin's centre time and its FmaxE. The type-score
- * tensor is not used.
+ * label. [chirps] turns that series into chirps via [spectrogramChirps].
  *
- * Abstract base for spectrogram TFLite models such as [BatFilterCNNModel].
+ * Abstract base for spectrogram TFLite models such as [BatFilterNetModel].
  * Not thread-safe.
  */
 abstract class SpectrogramModel(
@@ -52,19 +52,43 @@ abstract class SpectrogramModel(
     private val session: CompiledModelSession
     private val nFreqBins: Int
     private val nFrames: Int
-    private val presenceIndex: Int
-    private val fmaxeIndex: Int
-    private val pulseLengthIndex: Int
+    private val presenceIndex: Int?
+    private val fmaxeIndex: Int?
+    private val pulseLengthIndex: Int?
+    private val typeProbIndex: Int?
+    private val hetrefLowIndex: Int?
+    private val hetrefHighIndex: Int?
+    private val hetrefMidIndex: Int?
+    private val centrePeaksIndex: Int?
+    private val lengthIndex: Int?
+    /** Outputs copied back from the graph; the others are never read. */
+    private val consumedOutputIndices: Set<Int>
+    private val firstFrequencyBin: Int
+    private val fftSize: Int
+    private val hopSamples: Int
     private val clipDurationSec: Double
     private var presence: FloatArray = FloatArray(0)
     private var fmaxeHz: FloatArray = FloatArray(0)
     private var pulseLengthS: FloatArray = FloatArray(0)
+    /** Channel-major `[nTypes * nBins]`, or empty when the graph has no type head. */
+    private var typeProb: FloatArray = FloatArray(0)
+    private var nTypes: Int = 0
+    private var hetrefLowHz: FloatArray = FloatArray(0)
+    private var hetrefHighHz: FloatArray = FloatArray(0)
+    private var hetrefMidHz: FloatArray = FloatArray(0)
+    /** Per-bin heterodyne reference used for labels and chirps. */
+    private var hetrefHz: FloatArray = FloatArray(0)
+    /** Chirps from the last [predict] of a `centre_peaks` graph; null for other graphs. */
+    private var heatmapChirps: List<SpectrogramChirp>? = null
 
     init {
         val stft = requireNotNull(descriptor.stft) {
             "spectrogram_tflite requires stft (model ${descriptor.id})"
         }
         val paths = descriptor.resourcePaths
+        firstFrequencyBin = stft.firstFrequencyBin
+        fftSize = stft.fftSize
+        hopSamples = stft.hopSamples
         nFreqBins = stft.keptFreqBins()
         nFrames = stft.nFrames(descriptor.windowSamples)
         session = openCompiledSession(
@@ -99,23 +123,21 @@ abstract class SpectrogramModel(
         }
         val outputNames = session.outputNames
         val outputShapes = session.outputShapes
-        presenceIndex = presenceOutputIndex(
-            names = outputNames,
-            shapes = outputShapes,
-            labelCount = descriptor.labelCatalog.size,
-        )
-        fmaxeIndex = fmaxeOutputIndex(
-            names = outputNames,
-            shapes = outputShapes,
-            labelCount = descriptor.labelCatalog.size,
-            presenceIndex = presenceIndex,
-        )
-        pulseLengthIndex = pulseLengthOutputIndex(
-            names = outputNames,
-            shapes = outputShapes,
-            labelCount = descriptor.labelCatalog.size,
-            presenceIndex = presenceIndex,
-            fmaxeIndex = fmaxeIndex,
+        val labelCount = descriptor.labelCatalog.size
+        val resolved = resolveSpectrogramOutputs(outputNames, outputShapes, labelCount)
+        presenceIndex = resolved.presenceIndex
+        fmaxeIndex = resolved.fmaxeIndex
+        pulseLengthIndex = resolved.pulseLengthIndex
+        typeProbIndex = resolved.typeProbIndex
+        hetrefLowIndex = resolved.hetrefLowIndex
+        hetrefHighIndex = resolved.hetrefHighIndex
+        hetrefMidIndex = resolved.hetrefMidIndex
+        centrePeaksIndex = resolved.centrePeaksIndex
+        lengthIndex = resolved.lengthIndex
+        consumedOutputIndices = resolved.consumedIndices
+        Timber.i(
+            "SpectrogramModel[${descriptor.id}]: reading outputs $consumedOutputIndices of " +
+                "names=$outputNames, shapes=${outputShapes.map { it.contentToString() }}"
         )
         clipDurationSec = descriptor.windowSamples.toDouble() / descriptor.sampleRateHz.toDouble()
     }
@@ -135,6 +157,8 @@ abstract class SpectrogramModel(
     /**
      * Run the graph on one spectrogram. Each entry is one output tensor,
      * in graph order, with [SpectrogramOutput.values] in row-major order.
+     * Only outputs the model consumes are copied back; the values of every
+     * other entry are empty.
      */
     fun infer(input: MlModelInput): List<SpectrogramOutput> {
         val spectrogram = when (input) {
@@ -146,6 +170,7 @@ abstract class SpectrogramModel(
             "spectrogram is ${spectrogram.nFreqBins}×${spectrogram.nFrames}, " +
                 "model expects $nFreqBins×$nFrames"
         }
+        val preprocessStartedNs = System.nanoTime()
         val prepared = preprocessSpectrogram(
             spectrogram.values, nFrames, nFreqBins,
         )
@@ -154,7 +179,17 @@ abstract class SpectrogramModel(
                 "(model ${descriptor.id})"
         }
         val flat = flattenFloats(spectrogramToNchw(prepared, nFrames, nFreqBins))
-        val outputs = session.run(flat)
+        val runStartedNs = System.nanoTime()
+        val outputs = session.run(flat, consumedOutputIndices)
+        val finishedNs = System.nanoTime()
+        val peaks = centrePeaksIndex?.let { outputs[it] }
+        val peaksText = peaks?.let { " centre_peaks max ${it.maxOrNull()}" }.orEmpty()
+        Timber.i(
+            "SpectrogramModel[${descriptor.id}]: " +
+                "preprocess ${(runStartedNs - preprocessStartedNs) / 1_000_000} ms, " +
+                "tflite run+read ${(finishedNs - runStartedNs) / 1_000_000} ms " +
+                "(input $nFreqBins×$nFrames)$peaksText"
+        )
         return List(outputs.size) { index ->
             SpectrogramOutput(session.outputShapes[index].copyOf(), outputs[index])
         }
@@ -162,49 +197,131 @@ abstract class SpectrogramModel(
 
     override fun predict(input: MlModelInput): FloatArray {
         val outputs = infer(input)
-        val presence = outputs[presenceIndex]
-        val fmaxe = outputs[fmaxeIndex]
-        require(presence.values.size == descriptor.labelCatalog.size) {
-            "presence output length ${presence.values.size} != " +
-                "label count ${descriptor.labelCatalog.size} (model ${descriptor.id})"
+        val labelCount = descriptor.labelCatalog.size
+        val peaksIndex = centrePeaksIndex
+        val lengthMapIndex = lengthIndex
+        if (peaksIndex != null && lengthMapIndex != null) {
+            return predictCentrePeaks(outputs[peaksIndex], outputs[lengthMapIndex], labelCount)
         }
-        require(fmaxe.values.size == presence.values.size) {
-            "fmaxe output length ${fmaxe.values.size} != " +
-                "presence length ${presence.values.size} (model ${descriptor.id})"
+        // A graph that omits these heads leaves the series at zero.
+        presence = perBinOrZeros(outputs, presenceIndex, labelCount, "presence")
+        fmaxeHz = perBinOrZeros(outputs, fmaxeIndex, labelCount, "fmaxe")
+        pulseLengthS = perBinOrZeros(outputs, pulseLengthIndex, labelCount, "pulse length")
+
+        val typeIndex = typeProbIndex
+        if (typeIndex != null) {
+            val typeOut = outputs[typeIndex]
+            val shape = typeOut.shape
+            nTypes = typeChannelCount(shape, presence.size)
+            require(typeOut.values.size == nTypes * presence.size) {
+                "type_prob length ${typeOut.values.size} != " +
+                    "$nTypes * ${presence.size} (model ${descriptor.id})"
+            }
+            typeProb = typeOut.values
+        } else {
+            nTypes = 0
+            typeProb = FloatArray(0)
         }
-        val pulseLength = outputs[pulseLengthIndex]
-        require(pulseLength.values.size == presence.values.size) {
-            "pulse length output length ${pulseLength.values.size} != " +
-                "presence length ${presence.values.size} (model ${descriptor.id})"
+
+        hetrefLowHz = optionalPerBin(outputs, hetrefLowIndex, presence.size, "hetref_low")
+        hetrefHighHz = optionalPerBin(outputs, hetrefHighIndex, presence.size, "hetref_high")
+        hetrefMidHz = optionalPerBin(outputs, hetrefMidIndex, presence.size, "hetref_mid")
+        hetrefHz = FloatArray(presence.size) { bin ->
+            hetrefAtBin(
+                bin = bin,
+                nBins = presence.size,
+                nTypes = nTypes,
+                typeProb = typeProb,
+                hetrefLowHz = hetrefLowHz,
+                hetrefHighHz = hetrefHighHz,
+                hetrefMidHz = hetrefMidHz,
+                fmaxeHz = fmaxeHz,
+            )
         }
-        this.presence = presence.values
-        fmaxeHz = fmaxe.values
-        pulseLengthS = pulseLength.values
-        return presence.values
+        return presence
     }
 
     /**
-     * Chirps in the series from the last [predict], in time order.
-     * Subclasses implement [spectrogramChirps].
+     * `centre_peaks` and `length_s` graph: extract the chirps, then fill the per-column
+     * series that labels and the label catalog are indexed by. A column with
+     * several chirps holds the most confident one. Returns the presence series.
      */
-    internal fun chirps(threshold: Float): List<SpectrogramChirp> =
-        spectrogramChirps(presence, fmaxeHz, pulseLengthS, clipDurationSec, threshold)
+    private fun predictCentrePeaks(
+        peaks: SpectrogramOutput,
+        lengths: SpectrogramOutput,
+        labelCount: Int,
+    ): FloatArray {
+        val shape = peaks.shape
+        require(shape.size == 4 && shape[2] == nFreqBins && shape[3] == nFrames) {
+            "centre_peaks shape ${shape.contentToString()} != [1, types, $nFreqBins, $nFrames] " +
+                "(model ${descriptor.id})"
+        }
+        require(lengths.shape.contentEquals(shape)) {
+            "length_s shape ${lengths.shape.contentToString()} != centre_peaks " +
+                "${shape.contentToString()} (model ${descriptor.id})"
+        }
+        require(nFrames == labelCount) {
+            "$nFrames time columns != $labelCount labels (model ${descriptor.id})"
+        }
+        val found = extractChirpPeaks(
+            peakMaps = peaks.values,
+            lengthMapsS = lengths.values,
+            nTypes = shape[1],
+            nFreq = shape[2],
+            nTime = shape[3],
+            firstFrequencyBin = firstFrequencyBin,
+            fftSize = fftSize,
+            hopSamples = hopSamples,
+            sampleRateHz = sampleRateHz,
+        )
+        presence = FloatArray(labelCount)
+        hetrefHz = FloatArray(labelCount)
+        for (peak in found) {
+            if (peak.confidence <= presence[peak.column]) continue
+            presence[peak.column] = peak.confidence
+            hetrefHz[peak.column] = peak.frequencyHz
+        }
+        heatmapChirps = found.map {
+            SpectrogramChirp(it.column, it.timeS, it.confidence, it.frequencyHz)
+        }
+        return presence
+    }
 
     /**
-     * Turn presence / FmaxE / pulse-length series into chirps. Subclasses
+     * Chirps from the last [predict], in time order. A `centre_peaks` graph
+     * yields its extracted peaks at or above [threshold]; any other graph
+     * goes through [spectrogramChirps].
+     */
+    internal fun chirps(threshold: Float): List<SpectrogramChirp> =
+        heatmapChirps?.filter { it.presence >= threshold }
+            ?: spectrogramChirps(
+            presence = presence,
+            hetrefHz = hetrefHz,
+            pulseLengthS = pulseLengthS,
+            durationSec = clipDurationSec,
+            threshold = threshold,
+        )
+
+    /**
+     * Turn presence / hetref / pulse-length series into chirps. Subclasses
      * supply the peak and overlap rules for their model family.
      */
     internal abstract fun spectrogramChirps(
         presence: FloatArray,
-        fmaxeHz: FloatArray,
+        hetrefHz: FloatArray,
         pulseLengthS: FloatArray,
         durationSec: Double,
         threshold: Float,
     ): List<SpectrogramChirp>
 
     override fun detectionLabel(index: Int, catalogLabel: String): String {
-        val hz = fmaxeHz.getOrNull(index) ?: return catalogLabel
-        val nBins = fmaxeHz.size
+        heatmapChirps?.let { chirps ->
+            val chirp = chirps.filter { it.binIndex == index }.maxByOrNull { it.presence }
+                ?: return catalogLabel
+            return formatChirpLabel(chirp.timeSec, chirp.hetrefHz)
+        }
+        val hz = hetrefHz.getOrNull(index) ?: return catalogLabel
+        val nBins = hetrefHz.size
         if (nBins == 0) return catalogLabel
         return formatChirpLabel(binCentreSec(index, nBins, clipDurationSec), hz)
     }
@@ -216,78 +333,173 @@ abstract class SpectrogramModel(
     companion object {
         private fun dimMatches(actual: Int, expected: Int): Boolean =
             actual == expected || actual == -1
+
+        /** Per-bin output at [index], or empty when the graph has no such head. */
+        private fun optionalPerBin(
+            outputs: List<SpectrogramOutput>,
+            index: Int?,
+            nBins: Int,
+            name: String,
+        ): FloatArray {
+            if (index == null) return FloatArray(0)
+            val values = outputs[index].values
+            require(values.size == nBins) {
+                "$name output length ${values.size} != $nBins"
+            }
+            return values
+        }
+
+        /** Like [optionalPerBin], but [nBins] zeros when the graph has no such head. */
+        private fun perBinOrZeros(
+            outputs: List<SpectrogramOutput>,
+            index: Int?,
+            nBins: Int,
+            name: String,
+        ): FloatArray =
+            if (index == null) FloatArray(nBins) else optionalPerBin(outputs, index, nBins, name)
     }
 }
 
 /**
- * Index of the presence-probability output.
+ * Resolved LiteRT output indices for a BatFilterNet-style heatmap graph.
  *
- * Prefers a tensor whose name contains "presence". Otherwise uses output 0
- * when it is a single probability per label, which is the export order
- * (presence, then frequency, pulse length, and the type scores).
+ * Export order (after sorting like BatFilterNet `_tflite_output_key`) is
+ * presence, FmaxE, pulse length, type, then optional hetref_low/high/mid
+ * (or a legacy fmin/fmax pair). Semantic name fragments override when
+ * present.
  */
-internal fun presenceOutputIndex(
-    names: List<String>,
-    shapes: List<IntArray>,
-    labelCount: Int,
-): Int {
-    val named = names.indexOfFirst { it.contains("presence", ignoreCase = true) }
-    if (named >= 0) return named
-    require(shapes.isNotEmpty()) { "spectrogram model has no outputs" }
-    val shape = shapes[0]
-    require(isPerBinOutput(shape, labelCount)) {
-        "no presence output; output 0 shape ${shape.contentToString()} " +
-            "is not $labelCount probabilities"
-    }
-    return 0
+internal data class SpectrogramOutputIndices(
+    val presenceIndex: Int?,
+    val fmaxeIndex: Int?,
+    val pulseLengthIndex: Int?,
+    val typeProbIndex: Int?,
+    val hetrefLowIndex: Int?,
+    val hetrefHighIndex: Int?,
+    val hetrefMidIndex: Int?,
+    /** `centre_peaks` `[1, types, freq, time]` heatmap of a heatmap graph. */
+    val centrePeaksIndex: Int? = null,
+    /** `length_s` `[1, types, freq, time]` chirp lengths, read at the peaks. */
+    val lengthIndex: Int? = null,
+) {
+    /** Every output the model reads back; all others are left uncopied. */
+    val consumedIndices: Set<Int> = listOfNotNull(
+        presenceIndex, fmaxeIndex, pulseLengthIndex, typeProbIndex,
+        hetrefLowIndex, hetrefHighIndex, hetrefMidIndex, centrePeaksIndex, lengthIndex,
+    ).toSet()
 }
 
 /**
- * Index of the FmaxE output, in Hz, one value per presence bin.
- *
- * Prefers a tensor whose name contains "fmaxe". Otherwise uses the export
- * order: the vector immediately after presence.
+ * First digit-only `_`-separated part of [name], else [fallbackIndex].
+ * Matches BatFilterNet `_tflite_output_key`.
  */
-internal fun fmaxeOutputIndex(
+internal fun tfliteOutputKey(name: String, fallbackIndex: Int): Int {
+    for (part in name.split('_')) {
+        if (part.isNotEmpty() && part.all { it.isDigit() }) return part.toInt()
+    }
+    return fallbackIndex
+}
+
+/** Output indices sorted into BatFilterNet export order. */
+internal fun sortedExportOutputOrder(names: List<String>): List<Int> =
+    names.indices.sortedBy { index -> tfliteOutputKey(names[index], index) }
+
+internal fun resolveSpectrogramOutputs(
     names: List<String>,
     shapes: List<IntArray>,
     labelCount: Int,
-    presenceIndex: Int,
-): Int {
-    val named = names.indexOfFirst { it.contains("fmaxe", ignoreCase = true) }
-    if (named >= 0) return named
-    val candidate = if (presenceIndex == 0) 1 else 0
-    require(candidate in shapes.indices) { "spectrogram model has no FmaxE output" }
-    val shape = shapes[candidate]
-    require(isPerBinOutput(shape, labelCount)) {
-        "no FmaxE output; output $candidate shape ${shape.contentToString()} " +
-            "is not $labelCount frequencies"
+): SpectrogramOutputIndices {
+    require(names.size == shapes.size && names.isNotEmpty()) {
+        "spectrogram model output names/shapes mismatch"
     }
-    return candidate
+    fun named(fragment: String): Int? =
+        names.indexOfFirst { it.contains(fragment, ignoreCase = true) }
+            .takeIf { it >= 0 }
+
+    val order = sortedExportOutputOrder(names)
+
+    // Graphs whose outputs are all `[1, types, freq, time]` heatmaps (type_probs,
+    // centre_probs, centre_peaks, length_s). Only centre_peaks and length_s are
+    // read, and [SpectrogramModel.predict] extracts the chirps from them. The
+    // per-bin heads stay unresolved.
+    if (shapes.all { it.size == 4 }) {
+        return SpectrogramOutputIndices(
+            presenceIndex = null,
+            fmaxeIndex = null,
+            pulseLengthIndex = null,
+            typeProbIndex = null,
+            hetrefLowIndex = null,
+            hetrefHighIndex = null,
+            hetrefMidIndex = null,
+            centrePeaksIndex = named("centre_peaks") ?: order.getOrNull(2),
+            lengthIndex = named("length_s") ?: order.getOrNull(3),
+        )
+    }
+    // A single output is the type-occupancy heatmap alone: none of the
+    // per-bin heads are exported, so they stay unresolved.
+    require(order.size in setOf(1, 3, 4, 6, 7)) {
+        "spectrogram model has ${order.size} outputs; expected 1, 3–4, 6, or 7"
+    }
+    val hasPerBinHeads = order.size >= 3
+
+    val presence = named("presence") ?: order[0].takeIf { hasPerBinHeads }
+    val fmaxe = named("fmaxe") ?: order.getOrNull(1)?.takeIf { hasPerBinHeads }
+    val pulse = named("pulse") ?: order.getOrNull(2)?.takeIf { hasPerBinHeads }
+    for ((label, index) in listOf(
+        "presence" to presence,
+        "fmaxe" to fmaxe,
+        "pulse" to pulse,
+    )) {
+        if (index == null) continue
+        require(isPerBinOutput(shapes[index], labelCount)) {
+            "$label shape ${shapes[index].contentToString()} is not $labelCount"
+        }
+    }
+
+    // Only a per-bin `[…, nTypes, labelCount]` tensor is a usable type head.
+    // The `[1, nTypes, freq, time]` heatmap form is not consumed yet.
+    val type = named("type_prob")?.takeIf { typeChannelCount(shapes[it], labelCount) > 0 }
+        ?: order.getOrNull(3)?.takeIf { typeChannelCount(shapes[it], labelCount) > 0 }
+        ?: shapes.indices.firstOrNull { typeChannelCount(shapes[it], labelCount) > 0 }
+
+    val hetrefLow = named("hetref_low")
+        ?: order.getOrNull(4)?.takeIf { order.size == 7 }
+    val hetrefHigh = named("hetref_high")
+        ?: order.getOrNull(5)?.takeIf { order.size == 7 }
+    val hetrefMid = named("hetref_mid")
+        ?: order.getOrNull(6)?.takeIf { order.size == 7 }
+    for ((label, index) in listOf(
+        "hetref_low" to hetrefLow,
+        "hetref_high" to hetrefHigh,
+        "hetref_mid" to hetrefMid,
+    )) {
+        if (index == null) continue
+        require(isPerBinOutput(shapes[index], labelCount)) {
+            "$label shape ${shapes[index].contentToString()} is not $labelCount"
+        }
+    }
+
+    return SpectrogramOutputIndices(
+        presenceIndex = presence,
+        fmaxeIndex = fmaxe,
+        pulseLengthIndex = pulse,
+        typeProbIndex = type,
+        hetrefLowIndex = hetrefLow,
+        hetrefHighIndex = hetrefHigh,
+        hetrefMidIndex = hetrefMid,
+    )
 }
 
 /**
- * Index of the pulse-length output, in seconds, one value per presence bin.
- *
- * Prefers a tensor whose name contains "pulse". Otherwise uses the remaining
- * per-bin vector, which is the export order after presence and FmaxE.
+ * Number of type channels when [shape] ends with [labelCount] time bins,
+ * else 0. Accepts `[nTypes, nBins]` or `[1, nTypes, nBins]`.
  */
-internal fun pulseLengthOutputIndex(
-    names: List<String>,
-    shapes: List<IntArray>,
-    labelCount: Int,
-    presenceIndex: Int,
-    fmaxeIndex: Int,
-): Int {
-    val named = names.indexOfFirst { it.contains("pulse", ignoreCase = true) }
-    if (named >= 0) return named
-    val candidate = shapes.indices.firstOrNull { index ->
-        index != presenceIndex &&
-            index != fmaxeIndex &&
-            isPerBinOutput(shapes[index], labelCount)
+internal fun typeChannelCount(shape: IntArray, labelCount: Int): Int {
+    if (shape.isEmpty() || shape.last() != labelCount) return 0
+    return when (shape.size) {
+        2 -> shape[0].takeIf { it > 0 } ?: 0
+        3 -> if (shape[0] == 1 || shape[0] == -1) shape[1].takeIf { it > 0 } ?: 0 else 0
+        else -> 0
     }
-    require(candidate != null) { "spectrogram model has no pulse-length output" }
-    return candidate
 }
 
 private fun isPerBinOutput(shape: IntArray, labelCount: Int): Boolean {
@@ -296,28 +508,87 @@ private fun isPerBinOutput(shape: IntArray, labelCount: Int): Boolean {
     return flat == labelCount
 }
 
-/** FmaxE in Hz, shown in kHz to 0.1 kHz. */
-internal fun formatFmaxeKhz(hz: Float): String =
+/** Heterodyne reference in Hz, shown in kHz to 0.1 kHz. */
+internal fun formatHetrefKhz(hz: Float): String =
     "%.1f kHz".format(Locale.US, hz / 1000f)
 
-/** Chirp time in seconds and FmaxE in kHz. */
-internal fun formatChirpLabel(timeSec: Double, fmaxeHz: Float): String =
-    "%.3f s  %s".format(Locale.US, timeSec, formatFmaxeKhz(fmaxeHz))
+/** Chirp time in seconds and hetref in kHz. */
+internal fun formatChirpLabel(timeSec: Double, hetrefHz: Float): String =
+    "%.3f s  %s".format(Locale.US, timeSec, formatHetrefKhz(hetrefHz))
 
 /** Centre of bin [binIndex] in a clip of [nBins] bins and [durationSec] seconds. */
 internal fun binCentreSec(binIndex: Int, nBins: Int, durationSec: Double): Double =
     (binIndex + 0.5) / nBins * durationSec
 
 /**
+ * BatFilterNet chirp-type channel order, matching the LiteRT `type_prob`
+ * axis and BatFilterNet `CHIRP_TYPES`.
+ */
+internal val BAT_FILTER_NET_CHIRP_TYPES = listOf(
+    "hockeystick",
+    "qcf",
+    "staple",
+    "sigmoid",
+)
+
+internal enum class HetrefField { Low, High, Mid }
+
+/**
+ * Which hetref head a chirp type trains: hockeystick/qCF → low (fmin),
+ * staple → high (fmax), otherwise mid ((fmin+fmax)/2).
+ */
+internal fun hetrefFieldForType(chirpType: String): HetrefField = when (chirpType) {
+    "hockeystick", "qcf" -> HetrefField.Low
+    "staple" -> HetrefField.High
+    else -> HetrefField.Mid
+}
+
+/**
+ * Argmax type channel at [bin], then the matching hetref series value.
+ * Falls back to [fmaxeHz] when type or hetref heads are absent.
+ */
+internal fun hetrefAtBin(
+    bin: Int,
+    nBins: Int,
+    nTypes: Int,
+    typeProb: FloatArray,
+    hetrefLowHz: FloatArray,
+    hetrefHighHz: FloatArray,
+    hetrefMidHz: FloatArray,
+    fmaxeHz: FloatArray,
+): Float {
+    if (nTypes <= 0 || typeProb.size != nTypes * nBins) {
+        return fmaxeHz[bin]
+    }
+    var bestType = 0
+    var bestScore = typeProb[bin]
+    for (type in 1 until nTypes) {
+        val score = typeProb[type * nBins + bin]
+        if (score > bestScore) {
+            bestScore = score
+            bestType = type
+        }
+    }
+    val typeName = BAT_FILTER_NET_CHIRP_TYPES.getOrElse(bestType) { "sigmoid" }
+    val series = when (hetrefFieldForType(typeName)) {
+        HetrefField.Low -> hetrefLowHz
+        HetrefField.High -> hetrefHighHz
+        HetrefField.Mid -> hetrefMidHz
+    }
+    return if (series.size == nBins) series[bin] else fmaxeHz[bin]
+}
+
+/**
  * One chirp kept from a presence series.
  *
- * [timeSec] is the centre of [binIndex]. [fmaxeHz] is that bin's FmaxE.
+ * [timeSec] is the centre of [binIndex]. [hetrefHz] is the heterodyne
+ * reference for that bin (type-selected when heads are present).
  */
 internal data class SpectrogramChirp(
     val binIndex: Int,
     val timeSec: Double,
     val presence: Float,
-    val fmaxeHz: Float,
+    val hetrefHz: Float,
 )
 
 /** One float output tensor from [SpectrogramModel.infer]. */

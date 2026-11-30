@@ -31,8 +31,11 @@ class SpeciesAutoIdTest {
 
     private val windowSec = 1.0
 
-    private fun hit(start: Double, key: String, confidence: Float) =
-        FileWriter.SpeciesAutoIdHit(start, key, confidence)
+    private fun hit(
+        windowStartEpochSec: Double,
+        labelKey: String,
+        confidence: Float,
+    ) = FileWriter.SpeciesAutoIdHit(windowStartEpochSec, labelKey, confidence)
 
     @Test
     fun mergesSameSpeciesKeepingHighestScore() {

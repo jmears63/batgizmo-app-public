@@ -1,6 +1,6 @@
 {
-  "id": "batcnn",
-  "displayName": "BatCNN",
+  "id": "batfilternet",
+  "displayName": "BatFilterNet",
   "kind": "spectrogram_tflite",
   "sampleRateHz": 256000,
   "windowSamples": 64000,
@@ -9,14 +9,16 @@
   "detectionThreshold": 0.1,
   "enableSuppressionsButton": false,
   "liveSystem": true,
-  "defaultVariantId": "batcnn/heatmap",
+  "defaultVariantId": "batfilternet/heatmap",
   "preprocess": {
     "pcen": true,
-    "subtractNoiseBaseline": true
+    "subtractNoiseBaseline": true,
+    "gaussianSigmaFreqBins": 1.0,
+    "gaussianSigmaTimeBins": 1.0
   },
   "stft": {
     "fftSize": 512,
-    "hopSamples": 205,
+    "hopSamples": 128,
     "window": "hann",
     "firstFrequencyBin": 30
   }

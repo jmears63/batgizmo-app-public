@@ -198,8 +198,8 @@ object MlCatalog {
                 }
             MlModelKind.SPECTROGRAM_TFLITE ->
                 when (descriptor.familyId) {
-                    "batcnn", "batfiltercnn" ->
-                        BatFilterCNNModel(assets, descriptor, numThreads)
+                    "batfilternet" ->
+                        BatFilterNetModel(assets, descriptor, numThreads)
                     else ->
                         error(
                             "No SpectrogramModel subclass for family " +
@@ -1129,6 +1129,10 @@ object MlCatalog {
          * Omitted means false.
          */
         val subtractNoiseBaseline: Boolean,
+        /** `preprocess.gaussianSigmaFreqBins`; omitted means 0 (no blur). */
+        val gaussianSigmaFreqBins: Float,
+        /** `preprocess.gaussianSigmaTimeBins`; omitted means 0 (no blur). */
+        val gaussianSigmaTimeBins: Float,
     )
 
     private fun readFamilyJson(
@@ -1183,23 +1187,34 @@ object MlCatalog {
             liveSystem = json.optBoolean("liveSystem", false),
             pcen = preprocess.pcen,
             subtractNoiseBaseline = preprocess.subtractNoiseBaseline,
+            gaussianSigmaFreqBins = preprocess.gaussianSigmaFreqBins,
+            gaussianSigmaTimeBins = preprocess.gaussianSigmaTimeBins,
         )
     }
 
     private data class PreprocessFlags(
         val pcen: Boolean,
         val subtractNoiseBaseline: Boolean,
+        val gaussianSigmaFreqBins: Float,
+        val gaussianSigmaTimeBins: Float,
     )
 
-    /** Optional `preprocess` object; omitted keys default to false. */
+    /** Optional `preprocess` object; omitted keys default to false / 0. */
     private fun readPreprocessFlags(json: JSONObject): PreprocessFlags {
         if (!json.has("preprocess") || json.isNull("preprocess")) {
-            return PreprocessFlags(pcen = false, subtractNoiseBaseline = false)
+            return PreprocessFlags(
+                pcen = false,
+                subtractNoiseBaseline = false,
+                gaussianSigmaFreqBins = 0f,
+                gaussianSigmaTimeBins = 0f,
+            )
         }
         val block = json.getJSONObject("preprocess")
         return PreprocessFlags(
             pcen = block.optBoolean("pcen", false),
             subtractNoiseBaseline = block.optBoolean("subtractNoiseBaseline", false),
+            gaussianSigmaFreqBins = block.optDouble("gaussianSigmaFreqBins", 0.0).toFloat(),
+            gaussianSigmaTimeBins = block.optDouble("gaussianSigmaTimeBins", 0.0).toFloat(),
         )
     }
 
@@ -1259,6 +1274,8 @@ object MlCatalog {
             liveSystem = family.liveSystem,
             pcen = family.pcen,
             subtractNoiseBaseline = family.subtractNoiseBaseline,
+            gaussianSigmaFreqBins = family.gaussianSigmaFreqBins,
+            gaussianSigmaTimeBins = family.gaussianSigmaTimeBins,
         )
     }
 

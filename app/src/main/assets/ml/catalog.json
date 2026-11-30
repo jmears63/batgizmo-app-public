@@ -2,7 +2,7 @@
   "families": [
     "battybirdnet",
     "birdnet",
-    "batfiltercnn"
+    "batfilternet"
   ],
   "defaultModelId": "battybirdnet/uk-256khz"
 }

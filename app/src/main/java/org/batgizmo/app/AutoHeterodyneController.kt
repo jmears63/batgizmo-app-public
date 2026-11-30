@@ -41,8 +41,8 @@ import kotlin.math.roundToInt
 
 /**
  * Orchestrates auto-tuned and smart heterodyne. Both smooth an observed
- * frequency and apply LO = observation − 500 Hz. Auto observes the activity
- * tracker; smart observes BatCNN FmaxE at each presence peak. Either way the
+ * frequency and use that as the LO. Auto observes the activity tracker;
+ * smart observes BatFilterNet hetref at each presence peak. Either way the
  * worker channel carries one request: the resulting reference in kHz.
  *
  * Live smart heterodyne applies each peak when inference returns. Viewer
@@ -61,7 +61,6 @@ class AutoHeterodyneController(
     companion object {
         /** Auto-het reference EWMA time constant (seconds). */
         private const val REF_TAU_S = 0.3f
-        private const val OFFSET_HZ = 500f
         private const val DEFAULT_HZ = 50_000f
     }
 
@@ -73,15 +72,15 @@ class AutoHeterodyneController(
     private val activity = AutoHeterodyneActivityTracker()
     /** Last spectrogram time bucket processed by the activity tracker. */
     private var lastProcessedBucket: Int? = null
-    /** Epoch seconds of the last BatCNN FmaxE applied for smart heterodyne. */
-    private var lastFmaxeEpochSec: Double? = null
+    /** Epoch seconds of the last BatFilterNet hetref applied for smart heterodyne. */
+    private var lastHetrefEpochSec: Double? = null
     /**
      * Bumped in [resetTracker] so an in-flight peak or playhead update from the
      * previous audio session cannot move the LO.
      */
     @Volatile private var trackingGeneration = 0
     /**
-     * Viewer smart heterodyne: FmaxE times are seconds from [playheadOriginSample].
+     * Viewer smart heterodyne: hetref times are seconds from [playheadOriginSample].
      * Peaks stay in [heldPeaks] until the playhead reaches them, including across
      * a loop rewind. Written under [mutex]; the audio thread reads it to decide
      * whether to enqueue.
@@ -92,7 +91,7 @@ class AutoHeterodyneController(
     private var lastPlayheadSec: Double? = null
     private val playheadSample = AtomicInteger(0)
     private val playheadApplyQueued = AtomicBoolean(false)
-    private val heldPeaks = ArrayList<FmaxePeak>()
+    private val heldPeaks = ArrayList<HetrefPeak>()
     /** Viewer: skip enqueue until the playhead enters a new time bucket. */
     private var lastEnqueuedBucket: Int? = null
     private var viewerStride: Int? = null
@@ -104,8 +103,8 @@ class AutoHeterodyneController(
     /** Serializes activity/reference updates. */
     private val mutex = Mutex()
 
-    /** One BatCNN presence-peak FmaxE, at an absolute epoch time. */
-    data class FmaxePeak(val epochSec: Double, val hz: Float)
+    /** One BatFilterNet presence-peak hetref, at an absolute epoch time. */
+    data class HetrefPeak(val epochSec: Double, val hz: Float)
 
     fun setDisplayedRefkHz(kHz: Int) {
         mutableRefkHz.value = kHz
@@ -118,7 +117,7 @@ class AutoHeterodyneController(
             smoothedHz = null
             mutableRefkHz.value = null
             lastProcessedBucket = null
-            lastFmaxeEpochSec = null
+            lastHetrefEpochSec = null
             lastEnqueuedBucket = null
             activity.reset()
         }
@@ -126,7 +125,7 @@ class AutoHeterodyneController(
 
     /**
      * Viewer smart heterodyne. [originSample] is the page-buffer index of the
-     * first sample submitted to BatCNN. Peak epochs are seconds after that sample.
+     * first sample submitted to BatFilterNet. Peak epochs are seconds after that sample.
      */
     suspend fun beginPlayheadGatedPeaks(originSample: Int, sampleRateHz: Int) {
         mutex.withLock {
@@ -134,7 +133,7 @@ class AutoHeterodyneController(
             playheadOriginSample = originSample
             playheadRateHz = sampleRateHz
             lastPlayheadSec = null
-            lastFmaxeEpochSec = null
+            lastHetrefEpochSec = null
             heldPeaks.clear()
             playheadSample.set(originSample)
         }
@@ -164,7 +163,7 @@ class AutoHeterodyneController(
     }
 
     fun initialRefkHz(): Int {
-        val defaultLo = ((DEFAULT_HZ - OFFSET_HZ) / 1000f).roundToInt()
+        val defaultLo = (DEFAULT_HZ / 1000f).roundToInt()
         val maxkHz = ((pipeline()?.sampleRateHz() ?: 384_000) / 2000) - 1
         return defaultLo.coerceAtMost(maxkHz)
     }
@@ -235,11 +234,11 @@ class AutoHeterodyneController(
     }
 
     /**
-     * Smart heterodyne: set the reference from BatCNN presence-peak FmaxE
-     * values, using the same smoothing and 500 Hz offset as auto heterodyne.
-     * During viewer playback the peaks are held until [onViewerPlayhead].
+     * Smart heterodyne: set the reference from BatFilterNet presence-peak hetref
+     * values, using the same smoothing as auto heterodyne. During viewer
+     * playback the peaks are held until [onViewerPlayhead].
      */
-    fun onFmaxePeaks(peaks: List<FmaxePeak>) {
+    fun onHetrefPeaks(peaks: List<HetrefPeak>) {
         if (!isAudioOutputActive() || peaks.isEmpty())
             return
         val sampleRateHz = pipeline()?.sampleRateHz() ?: return
@@ -254,7 +253,7 @@ class AutoHeterodyneController(
                 heldPeaks.sortBy { it.epochSec }
                 referenceUpToPlayhead()
             } else {
-                referenceFromFmaxe(peaks)
+                referenceFromHetref(peaks)
             }
         }
     }
@@ -377,24 +376,24 @@ class AutoHeterodyneController(
             settings().loopedAudioPlayback
         ) {
             smoothedHz = null
-            lastFmaxeEpochSec = null
+            lastHetrefEpochSec = null
         }
         lastPlayheadSec = playheadSec
-        val appliedThrough = lastFmaxeEpochSec
+        val appliedThrough = lastHetrefEpochSec
         val due = heldPeaks.filter { peak ->
             peak.epochSec <= playheadSec &&
                 (appliedThrough == null || peak.epochSec > appliedThrough)
         }
         if (due.isEmpty())
             return null
-        return referenceFromFmaxe(due)
+        return referenceFromHetref(due)
     }
 
     /**
-     * Presence-peak FmaxE values in time order. A peak older than the last
+     * Presence-peak hetref values in time order. A peak older than the last
      * one applied is ignored. Caller holds [mutex].
      */
-    private fun referenceFromFmaxe(peaks: List<FmaxePeak>): Int? {
+    private fun referenceFromHetref(peaks: List<HetrefPeak>): Int? {
         val sampleRateHz = pipeline()?.sampleRateHz() ?: return null
         if (!settings().isSmartHeterodynePlayback(sampleRateHz))
             return null
@@ -403,11 +402,11 @@ class AutoHeterodyneController(
         for (peak in peaks.sortedBy { it.epochSec }) {
             if (!peak.hz.isFinite() || peak.hz <= 0f || peak.hz >= nyquistHz)
                 continue
-            val previous = lastFmaxeEpochSec
+            val previous = lastHetrefEpochSec
             if (previous != null && peak.epochSec < previous)
                 continue
             val dt = if (previous == null) 0f else (peak.epochSec - previous).toFloat()
-            lastFmaxeEpochSec = peak.epochSec
+            lastHetrefEpochSec = peak.epochSec
             val ref = applyObservation(peak.hz, dt)
             if (ref != null)
                 lastRef = ref
@@ -417,7 +416,8 @@ class AutoHeterodyneController(
 
     /**
      * EWMA reference from an observation (τ = [REF_TAU_S]).
-     * LO = reference − 500 Hz. Caller must hold [mutex]. Returns LO kHz.
+     * LO equals the smoothed observation. Caller must hold [mutex].
+     * Returns LO kHz.
      */
     private fun applyObservation(observationHz: Float, dtSeconds: Float): Int? {
         val prev = smoothedHz
@@ -432,7 +432,7 @@ class AutoHeterodyneController(
         smoothedHz = smoothed
 
         val maxkHz = ((pipeline()?.sampleRateHz() ?: 384_000) / 2000) - 1
-        val refkHz = ((smoothed - OFFSET_HZ) / 1000f).roundToInt()
+        val refkHz = (smoothed / 1000f).roundToInt()
             .coerceAtMost(maxkHz)
 
         mutableRefkHz.value = refkHz

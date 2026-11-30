@@ -1130,7 +1130,7 @@ class MlProcessor(
             fun addDetection(
                 index: Int,
                 score: Float,
-                fmaxeHz: Float? = null,
+                hetref: Float? = null,
                 timeSec: Double? = null,
                 binIndex: Int? = null,
             ) {
@@ -1147,7 +1147,7 @@ class MlProcessor(
                         label = autoId.detectionLabel(index, labels[index]),
                         confidence = score,
                         labelKey = labelKeys[index],
-                        fmaxeHz = fmaxeHz,
+                        hetref = hetref,
                         timeSec = timeSec,
                         binIndex = binIndex,
                     )
@@ -1159,7 +1159,7 @@ class MlProcessor(
                     addDetection(
                         chirp.binIndex,
                         chirp.presence,
-                        fmaxeHz = chirp.fmaxeHz,
+                        hetref = chirp.hetrefHz,
                         timeSec = chirp.timeSec,
                         binIndex = chirp.binIndex,
                     )

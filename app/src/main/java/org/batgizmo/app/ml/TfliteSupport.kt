@@ -164,14 +164,25 @@ class CompiledModelSession(
     private val modelPath: String,
 ) : AutoCloseable {
     /** Run one input tensor and return each output as a flat float array. */
-    fun run(input: FloatArray): List<FloatArray> {
+    fun run(input: FloatArray): List<FloatArray> = run(input, outputs.indices.toSet())
+
+    /**
+     * Run one input tensor and copy back only the outputs in
+     * [readOutputIndices]. Every other entry is an empty array.
+     */
+    fun run(input: FloatArray, readOutputIndices: Set<Int>): List<FloatArray> {
+        require(readOutputIndices.all { it in outputs.indices }) {
+            "output indices $readOutputIndices out of range for ${outputs.size} outputs"
+        }
         inputs[0].writeFloat(input)
         val startedMs = SystemClock.elapsedRealtime()
         compiled.run(inputs, outputs)
         val wallMs = SystemClock.elapsedRealtime() - startedMs
         val device = if (onGpu) "GPU+CPU" else "CPU"
         TfliteRunTiming.record(modelPath, device, wallMs)
-        return outputs.map { it.readFloat() }
+        return outputs.mapIndexed { index, buffer ->
+            if (index in readOutputIndices) buffer.readFloat() else FloatArray(0)
+        }
     }
 
     override fun close() {
@@ -184,12 +195,10 @@ class CompiledModelSession(
 /**
  * Compile [relativePath] for inference.
  *
- * The GPU and CPU accelerators are requested together. Ops OpenCL cannot run,
- * including the frequency broadcast and the gather, stay on the CPU. A
- * GPU-only compile fails on that split and drops the whole graph onto the
- * CPU. If the device cannot compile for the GPU at all, the same file is
- * compiled for the CPU. [concreteInputShape] is applied while reading tensor
- * metadata when the file still has a dynamic dimension.
+ * The GPU and CPU accelerators are requested together. Ops OpenCL cannot run
+ * stay on the CPU. If the device cannot compile for the GPU at all, the same
+ * file is compiled for the CPU. [concreteInputShape] is applied while reading
+ * tensor metadata when the file still has a dynamic dimension.
  */
 fun openCompiledSession(
     assets: AssetManager,

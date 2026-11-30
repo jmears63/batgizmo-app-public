@@ -432,7 +432,7 @@ data class Settings(
 
     /**
      * Auto or smart heterodyne: the reference is tracked, not set by the
-     * manual slider. Smart uses BatCNN FmaxE; auto uses the activity tracker.
+     * manual slider. Smart uses BatFilterNet FmaxE; auto uses the activity tracker.
      */
     fun isTrackedHeterodynePlayback(sampleRateHz: Int): Boolean =
         isAutoTunedHeterodynePlayback(sampleRateHz) ||

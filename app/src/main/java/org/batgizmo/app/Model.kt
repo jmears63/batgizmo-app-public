@@ -631,7 +631,7 @@ class UIModel(application: Application,
     /**
      * Viewer smart heterodyne playback.
      * [ViewerSmartHet.Playing] blocks file-page analysis from replacing [mlClient].
-     * [ViewerSmartHet.ModelLoaded] means BatCNN was added, so stopping must
+     * [ViewerSmartHet.ModelLoaded] means BatFilterNet was added, so stopping must
      * submit the file page again without it.
      */
     private enum class ViewerSmartHet { Off, Playing, ModelLoaded }
@@ -1634,7 +1634,7 @@ class UIModel(application: Application,
 
             pipeline?.sampleRateHz()?.let { sampleRateHz ->
                 startTrackedHeterodyneWorker(sampleRateHz)
-                // BatCNN only while the live monitor is actually playing
+                // BatFilterNet only while the live monitor is actually playing
                 // smart heterodyne; add it here once output is active.
                 if (audioOutputActive &&
                     settings.isSmartHeterodynePlayback(sampleRateHz)
@@ -1762,9 +1762,9 @@ class UIModel(application: Application,
     }
 
     /**
-     * Viewer smart heterodyne: add BatCNN and analyse the buffer now playing.
+     * Viewer smart heterodyne: add BatFilterNet and analyse the buffer now playing.
      * Peak epochs are seconds from the first sample of [range]. [stopAudio]
-     * removes BatCNN and restores ordinary file-page analysis.
+     * removes BatFilterNet and restores ordinary file-page analysis.
      */
     private suspend fun attachViewerSmartHeterodyne(
         sampleRateHz: Int,
@@ -1777,7 +1777,7 @@ class UIModel(application: Application,
         MlCatalog.ensureInitialized(app)
         if (!MlActiveModels.liveSystemAccepts(app.assets, sampleRateHz)) {
             Timber.w(
-                "Viewer smart heterodyne: BatCNN will not ingest audio at $sampleRateHz Hz"
+                "Viewer smart heterodyne: BatFilterNet will not ingest audio at $sampleRateHz Hz"
             )
             return
         }
@@ -1811,7 +1811,7 @@ class UIModel(application: Application,
                         isLast = true,
                     )
                     Timber.i(
-                        "Viewer smart heterodyne: BatCNN analysing ${range.length} samples " +
+                        "Viewer smart heterodyne: BatFilterNet analysing ${range.length} samples " +
                             "at $sampleRateHz Hz"
                     )
                     true
@@ -1822,7 +1822,7 @@ class UIModel(application: Application,
             autoHeterodyne.clearPlayheadGate()
     }
 
-    /** Clear the playhead gate when playback ended before BatCNN was added. */
+    /** Clear the playhead gate when playback ended before BatFilterNet was added. */
     private suspend fun abortViewerSmartHetIfStopped(): Boolean {
         if (viewerSmartHet != ViewerSmartHet.Off)
             return false
@@ -1858,7 +1858,7 @@ class UIModel(application: Application,
             if (restoreViewerMl)
                 pipeline?.let { submitFilePageToMl(it) }
             else liveSmartHetSampleRateHz?.let { sampleRateHz ->
-                // Drop BatCNN now that live smart-heterodyne output has stopped.
+                // Drop BatFilterNet now that live smart-heterodyne output has stopped.
                 ensureMlClient(sampleRateHz, forceReset = true)
             }
         }
@@ -2136,7 +2136,7 @@ class UIModel(application: Application,
     }
 
     /**
-     * Smart heterodyne is selected and playback that needs BatCNN is running:
+     * Smart heterodyne is selected and playback that needs BatFilterNet is running:
      * the live monitor is outputting, or viewer smart-het playback has started.
      */
     private fun shouldIncludeLiveSystemModels(): Boolean =
@@ -2145,20 +2145,20 @@ class UIModel(application: Application,
                 (audioOutputActive && liveMlAccepting))
 
     /**
-     * BatCNN presence peaks tune smart heterodyne. The labels are bins,
+     * BatFilterNet presence peaks tune smart heterodyne. The labels are bins,
      * so they stay out of the species summary and recording metadata.
      */
     private fun forwardLiveSystemPeaks(result: MlResult) {
         val peaks = result.detections.mapNotNull { detection ->
-            val hz = detection.fmaxeHz ?: return@mapNotNull null
+            val hz = detection.hetref ?: return@mapNotNull null
             val timeSec = detection.timeSec ?: return@mapNotNull null
-            AutoHeterodyneController.FmaxePeak(
+            AutoHeterodyneController.HetrefPeak(
                 result.observedAtEpochSec + timeSec,
                 hz,
             )
         }
         if (peaks.isNotEmpty())
-            autoHeterodyne.onFmaxePeaks(peaks)
+            autoHeterodyne.onHetrefPeaks(peaks)
     }
 
     /**
@@ -2212,7 +2212,7 @@ class UIModel(application: Application,
      *   present, otherwise [locationFlow]; when false (live), use [locationFlow] only
      * @param clearSummary when false, keep the current Auto Id overlay across a
      *   reset. Viewer smart-heterodyne playback uses this so species labels stay
-     *   up while BatCNN is added.
+     *   up while BatFilterNet is added.
      */
     fun ensureMlClient(
         sampleRateHz: Int,
@@ -2693,7 +2693,7 @@ class UIModel(application: Application,
             viewModelScope.launch(Dispatchers.Default + CoroutineName("onRescale coroutine")) {
                 mutex.withLock {
                     // Stop analysing the previous page immediately (reload can take a while).
-                    // Leave a smart-heterodyne playback client alone; stop removes BatCNN.
+                    // Leave a smart-heterodyne playback client alone; stop removes BatFilterNet.
                     if (viewerSmartHet == ViewerSmartHet.Off)
                         discardQueuedMlWork(MlSummaryMode.Viewer)
                     reload(
