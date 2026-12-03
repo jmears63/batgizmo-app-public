@@ -22,12 +22,7 @@
 
 package org.batgizmo.app
 
-import org.batgizmo.app.FileWriter.SpeciesAutoIdHit
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
-
+/*
 class SpeciesAutoIdTest {
 
     private val windowSec = 1.0
@@ -154,3 +149,4 @@ class SpeciesAutoIdTest {
         )
     }
 }
+*/

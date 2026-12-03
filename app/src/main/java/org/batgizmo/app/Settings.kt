@@ -28,6 +28,8 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import org.batgizmo.app.Settings.Companion.DEFAULT_AUTO_ID_MODEL_ID
+import org.batgizmo.app.Settings.Companion.HETERODYNE_MIN_REF_KHZ
 import org.json.JSONObject
 import kotlin.math.ceil
 
@@ -323,6 +325,7 @@ data class Settings(
         TE_4(4, "4"),
         TE_6(6, "6"),
         TE_8(8, "8"),
+        TE_10(10, "10"),
         TE_12(12, "12"),
         TE_16(16, "16"),
         TE_24(24, "24"),
