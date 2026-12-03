@@ -97,6 +97,10 @@ class MlProcessor(
             val resampleMs: Long,
             val inferQueuedAtElapsedRealtimeMs: Long,
             val inferQueueLengthWhenQueued: Int,
+            /** Native STFT time for this window, 0 for models that take raw PCM. */
+            val stftMs: Double = 0.0,
+            /** Dropping the low bins and copying the spectrogram for this model. */
+            val spectrogramPrepMs: Double = 0.0,
         ) : InferItem()
 
         object Shutdown : InferItem()
@@ -194,13 +198,17 @@ class MlProcessor(
         val windowSamples: Int,
         var nativeHandle: Long,
     ) {
+        /** Native time of the most recent [process], in milliseconds. */
+        var lastProcessMs: Double = 0.0
+            private set
+
         fun process(pcm: FloatArray): FloatArray? {
             if (nativeHandle == 0L) return null
             val startedNs = System.nanoTime()
             val out = nativeStftProcess(nativeHandle, pcm)
-            val stftMs = (System.nanoTime() - startedNs) / 1_000_000
+            lastProcessMs = nsToMs(System.nanoTime() - startedNs)
             Timber.i(
-                "MlProcessor: stft $stftMs ms " +
+                "MlProcessor: stft ${formatMs(lastProcessMs)} ms " +
                     "(fft=${params.fftSize} hop=${params.hopSamples} " +
                     "scale=${params.scale})"
             )
@@ -437,21 +445,26 @@ class MlProcessor(
             }
             for ((stft, modelIds) in stftGroups) {
                 if (modelIds.isEmpty()) continue
-                val spectrogram = ensureStft(stft)?.process(window)
-                if (spectrogram == null) {
+                val stftHandle = ensureStft(stft)
+                val spectrogram = stftHandle?.process(window)
+                if (stftHandle == null || spectrogram == null) {
                     Timber.e(
                         "MlProcessor: STFT failed fft=${stft.fftSize} hop=${stft.hopSamples}"
                     )
                     continue
                 }
                 val nFrames = stft.nFrames(windowing.windowSamples)
+                val dropStartedNs = System.nanoTime()
                 val input = stft.dropBinsBelow(spectrogram, nFrames)
+                val dropMs = nsToMs(System.nanoTime() - dropStartedNs)
                 val keptBins = stft.keptFreqBins()
                 for ((index, modelId) in modelIds.withIndex()) {
                     val worker = workers[modelId] ?: continue
+                    val copyStartedNs = System.nanoTime()
                     val values =
                         if (index == modelIds.lastIndex) input
                         else input.copyOf()
+                    val prepMs = dropMs + nsToMs(System.nanoTime() - copyStartedNs)
                     offerInfer(
                         worker,
                         MlModelInput.Spectrogram(values, nFrames, keptBins),
@@ -459,6 +472,8 @@ class MlProcessor(
                         observedAtEpochSec,
                         streamSampleOffset,
                         resampleMs,
+                        stftMs = stftHandle.lastProcessMs,
+                        spectrogramPrepMs = prepMs,
                     )
                 }
             }
@@ -488,6 +503,8 @@ class MlProcessor(
             observedAtEpochSec: Double,
             streamSampleOffset: Long,
             resampleMs: Long,
+            stftMs: Double = 0.0,
+            spectrogramPrepMs: Double = 0.0,
         ) {
             if (ctx.jobEpoch != epoch.get()) return
 
@@ -521,6 +538,8 @@ class MlProcessor(
                 resampleMs = resampleMs,
                 inferQueuedAtElapsedRealtimeMs = inferQueuedAtMs,
                 inferQueueLengthWhenQueued = inferDepth,
+                stftMs = stftMs,
+                spectrogramPrepMs = spectrogramPrepMs,
             )
             val offered = if (overflowPolicy == MlOverflowPolicy.QueueAll) {
                 // May block preprocess until this model catches up — viewer must not drop.
@@ -1177,6 +1196,8 @@ class MlProcessor(
             val totalMs = SystemClock.elapsedRealtime() - job.queuedAtElapsedRealtimeMs
             val timing =
                 "queue ${job.queueWaitMs} ms, resample ${job.resampleMs} ms, " +
+                    "stft ${formatMs(job.stftMs)} ms, " +
+                    "input-prep ${formatMs(job.spectrogramPrepMs)} ms, " +
                     "infer-queue ${job.inferQueueLengthWhenQueued} deep / $inferQueueWaitMs ms, " +
                     "infer $inferMs ms, total $totalMs ms"
             val where =

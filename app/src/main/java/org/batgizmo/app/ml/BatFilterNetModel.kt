@@ -68,14 +68,20 @@ class BatFilterNetModel(
             return values
         }
         // When PCEN is on, the shared STFT already emits unnormalized |X|.
-        val out = values.copyOf()
+        val out = stageTimer.time("preprocess-copy") { values.copyOf() }
         if (descriptor.pcen) {
-            pcenMagnitudeInPlace(out, nFrames, nFreqBins, pcenCoeff, pcenInputScale)
+            stageTimer.time("pcen") {
+                pcenMagnitudeInPlace(out, nFrames, nFreqBins, pcenCoeff, pcenInputScale)
+            }
         }
         if (descriptor.subtractNoiseBaseline) {
-            subtractBandMeanInPlace(out, nFrames, nFreqBins)
+            stageTimer.time("baseline") {
+                subtractBandMeanInPlace(out, nFrames, nFreqBins)
+            }
         }
-        gaussianBlurInPlace(out, nFrames, nFreqBins, sigmaFreq, sigmaTime)
+        stageTimer.time("blur") {
+            gaussianBlurInPlace(out, nFrames, nFreqBins, sigmaFreq, sigmaTime)
+        }
         return out
     }
 
@@ -133,8 +139,13 @@ internal fun pcenSmoothCoeff(sampleRateHz: Float): Float {
  *
  * [values] is frame-major (`frame * nFreqBins + bin`), non-negative
  * unnormalized |STFT| from the native STFT PCEN path. Multiplies by
- * [inputScale] (default 2**31), then applies librosa's default gain, bias,
- * power, and eps. The smoother starts from librosa's unit-step state of 1.
+ * [inputScale] (default 2**31), then applies [gain], bias, [power], and eps
+ * (librosa's defaults). The smoother starts from librosa's unit-step state of 1.
+ *
+ * The automatic gain control is `(eps + smoothed) ** -gain`, and the output is
+ * `bias**power * ((1 + x * agc / bias) ** power - 1)`. Two cases avoid
+ * exp and ln: a [gain] of 0.5 uses a reciprocal square root, and a [power] of
+ * 0.5 uses a square root. Both give the same result as the general form.
  */
 internal fun pcenMagnitudeInPlace(
     values: FloatArray,
@@ -142,26 +153,31 @@ internal fun pcenMagnitudeInPlace(
     nFreqBins: Int,
     coeff: Float,
     inputScale: Double = PCEN_AUDIO_SCALE,
+    gain: Double = PCEN_GAIN,
+    power: Double = PCEN_POWER,
 ) {
     require(values.size == nFrames * nFreqBins) {
         "spectrogram size ${values.size} != $nFrames * $nFreqBins"
     }
     if (nFrames == 0) return
     val oneMinusB = 1.0 - coeff
-    val logEps = ln(PCEN_EPS)
-    val biasPow = PCEN_BIAS.pow(PCEN_POWER)
+    val biasPow = PCEN_BIAS.pow(power)
+    val invBias = 1.0 / PCEN_BIAS
+    val agcIsRsqrt = gain == 0.5
+    val powerIsSqrt = power == 0.5
     val state = DoubleArray(nFreqBins) { 1.0 }
-    // Scratch for the scaled magnitude of the current frame.
-    val scaledFrame = DoubleArray(nFreqBins)
     for (frame in 0 until nFrames) {
         val base = frame * nFreqBins
         for (bin in 0 until nFreqBins) {
-            scaledFrame[bin] = values[base + bin].toDouble() * inputScale
-            state[bin] = coeff * scaledFrame[bin] + oneMinusB * state[bin]
-            val agc = exp(-PCEN_GAIN * (logEps + ln(1.0 + state[bin] / PCEN_EPS)))
-            values[base + bin] = (
-                biasPow * (exp(PCEN_POWER * ln(1.0 + scaledFrame[bin] * agc / PCEN_BIAS)) - 1.0)
-                ).toFloat()
+            val scaled = values[base + bin].toDouble() * inputScale
+            state[bin] = coeff * scaled + oneMinusB * state[bin]
+            // (eps + smoothed) ** -gain
+            val agc =
+                if (agcIsRsqrt) 1.0 / sqrt(PCEN_EPS + state[bin])
+                else exp(-gain * ln(PCEN_EPS + state[bin]))
+            val ratio = 1.0 + scaled * agc * invBias
+            val raised = if (powerIsSqrt) sqrt(ratio) else exp(power * ln(ratio))
+            values[base + bin] = (biasPow * (raised - 1.0)).toFloat()
         }
     }
 }

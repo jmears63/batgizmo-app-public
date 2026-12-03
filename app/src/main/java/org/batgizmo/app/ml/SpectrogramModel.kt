@@ -63,6 +63,12 @@ abstract class SpectrogramModel(
     private val lengthIndex: Int?
     /** Outputs copied back from the graph; the others are never read. */
     private val consumedOutputIndices: Set<Int>
+
+    /**
+     * Elapsed time per stage of the current [predict], logged once when it
+     * finishes. Subclasses time their own [preprocessSpectrogram] stages here.
+     */
+    protected val stageTimer = StageTimer()
     private val firstFrequencyBin: Int
     private val fftSize: Int
     private val hopSamples: Int
@@ -170,7 +176,6 @@ abstract class SpectrogramModel(
             "spectrogram is ${spectrogram.nFreqBins}×${spectrogram.nFrames}, " +
                 "model expects $nFreqBins×$nFrames"
         }
-        val preprocessStartedNs = System.nanoTime()
         val prepared = preprocessSpectrogram(
             spectrogram.values, nFrames, nFreqBins,
         )
@@ -178,24 +183,38 @@ abstract class SpectrogramModel(
             "preprocessed spectrogram size ${prepared.size} != $nFrames * $nFreqBins " +
                 "(model ${descriptor.id})"
         }
-        val flat = flattenFloats(spectrogramToNchw(prepared, nFrames, nFreqBins))
-        val runStartedNs = System.nanoTime()
+        val flat = stageTimer.time("transpose") {
+            flattenFloats(spectrogramToNchw(prepared, nFrames, nFreqBins))
+        }
         val outputs = session.run(flat, consumedOutputIndices)
-        val finishedNs = System.nanoTime()
-        val peaks = centrePeaksIndex?.let { outputs[it] }
-        val peaksText = peaks?.let { " centre_peaks max ${it.maxOrNull()}" }.orEmpty()
-        Timber.i(
-            "SpectrogramModel[${descriptor.id}]: " +
-                "preprocess ${(runStartedNs - preprocessStartedNs) / 1_000_000} ms, " +
-                "tflite run+read ${(finishedNs - runStartedNs) / 1_000_000} ms " +
-                "(input $nFreqBins×$nFrames)$peaksText"
-        )
+        val run = session.lastRunTimings
+        stageTimer.add("tflite-input-copy", run.inputCopyNs)
+        stageTimer.add("tflite-run[${session.deviceName}]", run.runNs)
+        stageTimer.add("tflite-output-copy", run.outputCopyNs)
         return List(outputs.size) { index ->
             SpectrogramOutput(session.outputShapes[index].copyOf(), outputs[index])
         }
     }
 
+    /**
+     * Runs [predictTimed], then logs the elapsed time of every stage of this
+     * invocation after the shared STFT and before the chirps are chosen.
+     */
     override fun predict(input: MlModelInput): FloatArray {
+        stageTimer.reset()
+        val startedNs = System.nanoTime()
+        val result = predictTimed(input)
+        val totalNs = System.nanoTime() - startedNs
+        val chirpsText = heatmapChirps?.let { ", chirps ${it.size}" }.orEmpty()
+        Timber.i(
+            "SpectrogramModel[${descriptor.id}]: ${stageTimer.format()}, " +
+                "total ${formatMs(nsToMs(totalNs))} ms " +
+                "(input $nFreqBins×$nFrames$chirpsText)"
+        )
+        return result
+    }
+
+    private fun predictTimed(input: MlModelInput): FloatArray {
         val outputs = infer(input)
         val labelCount = descriptor.labelCatalog.size
         val peaksIndex = centrePeaksIndex
@@ -263,17 +282,19 @@ abstract class SpectrogramModel(
         require(nFrames == labelCount) {
             "$nFrames time columns != $labelCount labels (model ${descriptor.id})"
         }
-        val found = extractChirpPeaks(
-            peakMaps = peaks.values,
-            lengthMapsS = lengths.values,
-            nTypes = shape[1],
-            nFreq = shape[2],
-            nTime = shape[3],
-            firstFrequencyBin = firstFrequencyBin,
-            fftSize = fftSize,
-            hopSamples = hopSamples,
-            sampleRateHz = sampleRateHz,
-        )
+        val found = stageTimer.time("peaks") {
+            extractChirpPeaks(
+                peakMaps = peaks.values,
+                lengthMapsS = lengths.values,
+                nTypes = shape[1],
+                nFreq = shape[2],
+                nTime = shape[3],
+                firstFrequencyBin = firstFrequencyBin,
+                fftSize = fftSize,
+                hopSamples = hopSamples,
+                sampleRateHz = sampleRateHz,
+            )
+        }
         presence = FloatArray(labelCount)
         hetrefHz = FloatArray(labelCount)
         for (peak in found) {

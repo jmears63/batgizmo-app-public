@@ -25,6 +25,9 @@ package org.batgizmo.app.ml
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.pow
 
 /**
  * Input preprocessing for BatFilterNet against the training code in
@@ -100,5 +103,60 @@ class BatFilterNetPreprocessTest {
             1.358119f, 0.453562f, 1.249750f,
         )
         assertArrayEquals(expected, values, 1e-4f)
+    }
+
+    /** librosa.pcen with exp/ln throughout, as the formula is written. */
+    private fun referencePcen(
+        values: FloatArray,
+        nFrames: Int,
+        nFreqBins: Int,
+        coeff: Float,
+        inputScale: Double,
+        gain: Double,
+        power: Double,
+    ): FloatArray {
+        val eps = 1e-6
+        val bias = 2.0
+        val state = DoubleArray(nFreqBins) { 1.0 }
+        val out = FloatArray(values.size)
+        for (frame in 0 until nFrames) {
+            for (bin in 0 until nFreqBins) {
+                val i = frame * nFreqBins + bin
+                val x = values[i].toDouble() * inputScale
+                state[bin] = coeff * x + (1.0 - coeff) * state[bin]
+                val agc = exp(-gain * (ln(eps) + ln(1.0 + state[bin] / eps)))
+                out[i] = (
+                    bias.pow(power) * (exp(power * ln(1.0 + x * agc / bias)) - 1.0)
+                    ).toFloat()
+            }
+        }
+        return out
+    }
+
+    @Test
+    fun pcenFastPathsMatchTheGeneralFormula() {
+        val input = floatArrayOf(
+            37.52f, 27.06f, 31.17f,
+            14.02f, 13.84f, 38.83f,
+            24.26f, 8.03f, 30.65f,
+            49.04f, 48.5f, 45.86f,
+            48.08f, 25.8f, 1.98f,
+            36.24f, 5.79f, 26.43f,
+        )
+        val coeff = pcenSmoothCoeff(256_000f)
+        val scale = 2147483648.0 / 256.0
+        // Gain 0.5 takes the reciprocal square root, power 0.5 the square root.
+        for (gain in listOf(0.5, 0.98)) {
+            for (power in listOf(0.5, 0.7)) {
+                val values = input.copyOf()
+                pcenMagnitudeInPlace(values, 6, 3, coeff, scale, gain, power)
+                assertArrayEquals(
+                    "gain $gain power $power",
+                    referencePcen(input, 6, 3, coeff, scale, gain, power),
+                    values,
+                    1e-4f,
+                )
+            }
+        }
     }
 }

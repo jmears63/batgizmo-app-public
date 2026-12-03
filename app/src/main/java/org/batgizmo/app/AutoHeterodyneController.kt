@@ -33,6 +33,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.batgizmo.app.ml.MlDetection
+import org.batgizmo.app.ml.MlResult
 import org.batgizmo.app.pipeline.AbstractPipeline
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -446,4 +448,22 @@ class AutoHeterodyneController(
                 break
         }
     }
+}
+
+/**
+ * The single most confident chirp in one analysed window of [result], as a
+ * smart-heterodyne peak at its absolute epoch time. Detections without a
+ * hetref or time are ignored. A tie goes to the later chirp. Null when the
+ * window has no chirp.
+ */
+internal fun strongestHetrefPeak(result: MlResult): AutoHeterodyneController.HetrefPeak? {
+    val best = result.detections
+        .filter { it.hetref != null && it.timeSec != null }
+        .minWithOrNull(
+            compareByDescending<MlDetection> { it.confidence }.thenByDescending { it.timeSec }
+        ) ?: return null
+    return AutoHeterodyneController.HetrefPeak(
+        result.observedAtEpochSec + best.timeSec!!,
+        best.hetref!!,
+    )
 }

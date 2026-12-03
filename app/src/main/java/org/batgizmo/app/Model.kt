@@ -2145,20 +2145,13 @@ class UIModel(application: Application,
                 (audioOutputActive && liveMlAccepting))
 
     /**
-     * BatFilterNet presence peaks tune smart heterodyne. The labels are bins,
-     * so they stay out of the species summary and recording metadata.
+     * Smart heterodyne follows the most confident BatFilterNet chirp in each
+     * analysed window. The labels are bins, so they stay out of the species
+     * summary and recording metadata.
      */
     private fun forwardLiveSystemPeaks(result: MlResult) {
-        val peaks = result.detections.mapNotNull { detection ->
-            val hz = detection.hetref ?: return@mapNotNull null
-            val timeSec = detection.timeSec ?: return@mapNotNull null
-            AutoHeterodyneController.HetrefPeak(
-                result.observedAtEpochSec + timeSec,
-                hz,
-            )
-        }
-        if (peaks.isNotEmpty())
-            autoHeterodyne.onHetrefPeaks(peaks)
+        val peak = strongestHetrefPeak(result) ?: return
+        autoHeterodyne.onHetrefPeaks(listOf(peak))
     }
 
     /**

@@ -174,16 +174,42 @@ class CompiledModelSession(
         require(readOutputIndices.all { it in outputs.indices }) {
             "output indices $readOutputIndices out of range for ${outputs.size} outputs"
         }
+        val inputStartedNs = System.nanoTime()
         inputs[0].writeFloat(input)
+        val runStartedNs = System.nanoTime()
         val startedMs = SystemClock.elapsedRealtime()
         compiled.run(inputs, outputs)
         val wallMs = SystemClock.elapsedRealtime() - startedMs
-        val device = if (onGpu) "GPU+CPU" else "CPU"
-        TfliteRunTiming.record(modelPath, device, wallMs)
-        return outputs.mapIndexed { index, buffer ->
+        val outputStartedNs = System.nanoTime()
+        TfliteRunTiming.record(modelPath, deviceName, wallMs)
+        val result = outputs.mapIndexed { index, buffer ->
             if (index in readOutputIndices) buffer.readFloat() else FloatArray(0)
         }
+        lastRunTimings = RunTimings(
+            inputCopyNs = runStartedNs - inputStartedNs,
+            runNs = outputStartedNs - runStartedNs,
+            outputCopyNs = System.nanoTime() - outputStartedNs,
+        )
+        return result
     }
+
+    /**
+     * Phase times of the most recent [run]: writing the input tensor, the
+     * network itself, and reading back the requested outputs. Zero before
+     * the first run.
+     */
+    var lastRunTimings: RunTimings = RunTimings(0L, 0L, 0L)
+        private set
+
+    /** Nanoseconds spent in each phase of one [run]. */
+    class RunTimings(
+        val inputCopyNs: Long,
+        val runNs: Long,
+        val outputCopyNs: Long,
+    )
+
+    /** `GPU+CPU` or `CPU`, whichever the model compiled for. */
+    val deviceName: String get() = if (onGpu) "GPU+CPU" else "CPU"
 
     override fun close() {
         for (buffer in inputs) buffer.close()
