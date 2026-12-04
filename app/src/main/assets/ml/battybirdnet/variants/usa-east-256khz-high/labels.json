@@ -1,13 +1,15 @@
 {
   "description": [
     "Scientific",
-    "English"
+    "English",
+    "Nederlands"
   ],
   "labels": [
     {
       "text": [
         "Corynorhinus townsendii",
-        "Townsends big-eared bat"
+        "Townsends big-eared bat",
+        "Corynorhinus townsendii"
       ],
       "discard": false,
       "disable_by_default": false
@@ -15,7 +17,8 @@
     {
       "text": [
         "Eptesicus fuscus",
-        "Big brown bat"
+        "Big brown bat",
+        "Grote bruine vleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -23,7 +26,8 @@
     {
       "text": [
         "Lasionycteris noctivagans",
-        "Silver-haired bat"
+        "Silver-haired bat",
+        "Lasionycteris noctivagans"
       ],
       "discard": false,
       "disable_by_default": false
@@ -31,7 +35,8 @@
     {
       "text": [
         "Lasiurus borealis",
-        "Eastern red bat"
+        "Eastern red bat",
+        "Rode vleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -39,7 +44,8 @@
     {
       "text": [
         "Lasiurus cinereus",
-        "Hoary bat"
+        "Hoary bat",
+        "Grijze vleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -47,7 +53,8 @@
     {
       "text": [
         "Lasiurus intermedius",
-        "Northern yellow bat"
+        "Northern yellow bat",
+        "Lasiurus intermedius"
       ],
       "discard": false,
       "disable_by_default": false
@@ -55,7 +62,8 @@
     {
       "text": [
         "Lasiurus seminolus",
-        "Seminole bat"
+        "Seminole bat",
+        "Lasiurus seminolus"
       ],
       "discard": false,
       "disable_by_default": false
@@ -63,7 +71,8 @@
     {
       "text": [
         "Myotis austroriparius",
-        "Southeastern myotis"
+        "Southeastern myotis",
+        "Myotis austroriparius"
       ],
       "discard": false,
       "disable_by_default": false
@@ -71,7 +80,8 @@
     {
       "text": [
         "Myotis grisescens",
-        "Gray bat"
+        "Gray bat",
+        "Myotis grisescens"
       ],
       "discard": false,
       "disable_by_default": false
@@ -79,7 +89,8 @@
     {
       "text": [
         "Myotis leibii",
-        "Eastern small-footed bat"
+        "Eastern small-footed bat",
+        "Myotis leibii"
       ],
       "discard": false,
       "disable_by_default": false
@@ -87,7 +98,8 @@
     {
       "text": [
         "Myotis lucifugus",
-        "Little brown bat"
+        "Little brown bat",
+        "Kleine bruine vleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -95,7 +107,8 @@
     {
       "text": [
         "Myotis septentrionalis",
-        "Northern long-eared bat"
+        "Northern long-eared bat",
+        "Myotis septentrionalis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -103,7 +116,8 @@
     {
       "text": [
         "Myotis sodalis",
-        "Indiana bat"
+        "Indiana bat",
+        "Myotis sodalis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -111,7 +125,8 @@
     {
       "text": [
         "Nycticeius humeralis",
-        "Evening bat"
+        "Evening bat",
+        "Nycticeius humeralis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -119,7 +134,8 @@
     {
       "text": [
         "Perimyotis subflavus",
-        "Tricolored bat"
+        "Tricolored bat",
+        "Perimyotis subflavus"
       ],
       "discard": false,
       "disable_by_default": false
@@ -127,7 +143,8 @@
     {
       "text": [
         "Tadarida brasiliensis",
-        "Brazilian free-tailed bat"
+        "Brazilian free-tailed bat",
+        "Guanovleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -135,9 +152,10 @@
     {
       "text": [
         "Tettigoniidea",
-        "Cricket"
+        "Cricket",
+        "Krekel"
       ],
-      "discard": false,
+      "discard": true,
       "disable_by_default": true
     }
   ]

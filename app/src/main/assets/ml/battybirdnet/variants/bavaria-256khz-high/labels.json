@@ -1,13 +1,15 @@
 {
   "description": [
     "Scientific",
-    "English"
+    "English",
+    "Nederlands"
   ],
   "labels": [
     {
       "text": [
         "Barbastella barbastellus",
-        "Western barbastelle"
+        "Western barbastelle",
+        "Mopsvleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -15,7 +17,8 @@
     {
       "text": [
         "Eptesicus nilssonii",
-        "Northern bat"
+        "Northern bat",
+        "Noordse vleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -23,7 +26,8 @@
     {
       "text": [
         "Eptesicus serotinus",
-        "Serotine bat"
+        "Serotine bat",
+        "Laatvlieger"
       ],
       "discard": false,
       "disable_by_default": false
@@ -31,7 +35,8 @@
     {
       "text": [
         "Hypsugo savii",
-        "Savis pipistrelle"
+        "Savis pipistrelle",
+        "Savi's dwergvleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -39,7 +44,8 @@
     {
       "text": [
         "Myotis bechsteinii",
-        "Bechsteins bat"
+        "Bechsteins bat",
+        "Bechsteins vleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -47,7 +53,8 @@
     {
       "text": [
         "Myotis dasycneme",
-        "Pond bat"
+        "Pond bat",
+        "Meervleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -55,7 +62,8 @@
     {
       "text": [
         "Myotis daubentonii",
-        "Daubentons or Whiskered bat"
+        "Daubentons or Whiskered bat",
+        "Watervleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -63,7 +71,8 @@
     {
       "text": [
         "Myotis emarginatus",
-        "Geoffroys bat"
+        "Geoffroys bat",
+        "Ingekorven vleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -71,7 +80,8 @@
     {
       "text": [
         "Myotis myotis",
-        "Greater mouse-eared bat"
+        "Greater mouse-eared bat",
+        "Vale vleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -79,7 +89,8 @@
     {
       "text": [
         "Myotis mystacinus",
-        "Whiskered or Daubentons bat"
+        "Whiskered or Daubentons bat",
+        "Baardvleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -87,7 +98,8 @@
     {
       "text": [
         "Myotis nattereri",
-        "Natterers bat"
+        "Natterers bat",
+        "Franjestaart"
       ],
       "discard": false,
       "disable_by_default": false
@@ -95,7 +107,8 @@
     {
       "text": [
         "Nyctalus leisleri",
-        "Lesser noctule"
+        "Lesser noctule",
+        "Bosvleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -103,7 +116,8 @@
     {
       "text": [
         "Nyctalus noctula",
-        "Common noctule"
+        "Common noctule",
+        "Rosse vleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -111,7 +125,8 @@
     {
       "text": [
         "Pipistrellus kuhlii",
-        "Kuhls or Nathusius pipistrelle"
+        "Kuhls or Nathusius pipistrelle",
+        "Kuhls dwergvleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -119,7 +134,8 @@
     {
       "text": [
         "Pipistrellus nathusii",
-        "Nathusius or Kuhls pipistrelle"
+        "Nathusius or Kuhls pipistrelle",
+        "Ruige dwergvleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -127,7 +143,8 @@
     {
       "text": [
         "Pipistrellus pipistrellus",
-        "Common pipistrelle"
+        "Common pipistrelle",
+        "Gewone dwergvleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -135,7 +152,8 @@
     {
       "text": [
         "Pipistrellus pygmaeus",
-        "Soprano pipistrelle"
+        "Soprano pipistrelle",
+        "Kleine dwergvleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -143,7 +161,8 @@
     {
       "text": [
         "Plecotus auritus",
-        "Brown or Grey long eared bat"
+        "Brown or Grey long eared bat",
+        "Grootoorvleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -151,7 +170,8 @@
     {
       "text": [
         "Rhinolophus ferrumequinum",
-        "Greater horseshoe bat"
+        "Greater horseshoe bat",
+        "Grote hoefijzerneus"
       ],
       "discard": false,
       "disable_by_default": false
@@ -159,7 +179,8 @@
     {
       "text": [
         "Rhinolophus hipposideros",
-        "Lesser horseshoe bat"
+        "Lesser horseshoe bat",
+        "Kleine hoefijzerneus"
       ],
       "discard": false,
       "disable_by_default": false
@@ -167,7 +188,8 @@
     {
       "text": [
         "Rhinolophus hipposideros",
-        "Lesser horseshoe bat social"
+        "Lesser horseshoe bat social",
+        "Kleine hoefijzerneus sociaal"
       ],
       "discard": false,
       "disable_by_default": false
@@ -175,13 +197,15 @@
     {
       "text": [
         "Vespertilio murinus",
-        "Parti-coloured bat"
+        "Parti-coloured bat",
+        "Tweekleurige vleermuis"
       ],
       "discard": false,
       "disable_by_default": false
     },
     {
       "text": [
+        "insect",
         "insect",
         "insect"
       ],
@@ -191,7 +215,8 @@
     {
       "text": [
         "mechanical",
-        "mechanical"
+        "mechanical",
+        "mechanisch"
       ],
       "discard": true,
       "disable_by_default": false

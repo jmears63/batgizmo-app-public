@@ -1,13 +1,15 @@
 {
   "description": [
     "Scientific",
-    "English"
+    "English",
+    "Nederlands"
   ],
   "labels": [
     {
       "text": [
         "Myotis brandtii",
-        "Brandt bat"
+        "Brandt bat",
+        "Brandts vleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -15,7 +17,8 @@
     {
       "text": [
         "Myotis daubentonii",
-        "Daubentons bat"
+        "Daubentons bat",
+        "Watervleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -23,7 +26,8 @@
     {
       "text": [
         "Myotis mystacinus",
-        "Whiskered bat"
+        "Whiskered bat",
+        "Baardvleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -31,7 +35,8 @@
     {
       "text": [
         "Myotis nattereri",
-        "Natterers bat"
+        "Natterers bat",
+        "Franjestaart"
       ],
       "discard": false,
       "disable_by_default": false
@@ -39,7 +44,8 @@
     {
       "text": [
         "NOISE",
-        "NOISE"
+        "NOISE",
+        "RUIS"
       ],
       "discard": true,
       "disable_by_default": false
@@ -47,7 +53,8 @@
     {
       "text": [
         "Nyctalus leisleri",
-        "Lesser noctule"
+        "Lesser noctule",
+        "Bosvleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -55,7 +62,8 @@
     {
       "text": [
         "Nyctalus noctula",
-        "Common noctule"
+        "Common noctule",
+        "Rosse vleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -63,7 +71,8 @@
     {
       "text": [
         "Pipistrellus nathusii",
-        "Nathusius pipistrelle"
+        "Nathusius pipistrelle",
+        "Ruige dwergvleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -71,7 +80,8 @@
     {
       "text": [
         "Pipistrellus pipistrellus",
-        "Common pipistrelle"
+        "Common pipistrelle",
+        "Gewone dwergvleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -79,7 +89,8 @@
     {
       "text": [
         "Pipistrellus pygmaeus",
-        "Soprano pipistrelle"
+        "Soprano pipistrelle",
+        "Kleine dwergvleermuis"
       ],
       "discard": false,
       "disable_by_default": false
@@ -87,7 +98,8 @@
     {
       "text": [
         "Plecotus spec.",
-        "Long eared bat"
+        "Long eared bat",
+        "Grootoorvleermuis"
       ],
       "discard": false,
       "disable_by_default": false

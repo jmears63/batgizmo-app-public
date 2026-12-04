@@ -23,29 +23,46 @@
 package org.batgizmo.app
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
-import android.os.Looper
 import androidx.core.app.ActivityCompat
-import com.google.android.gms.location.LocationCallback
-import com.google.android.gms.location.LocationRequest
-import com.google.android.gms.location.LocationResult
-import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.Priority
-import com.google.android.gms.tasks.CancellationTokenSource
 import timber.log.Timber
 import uk.org.gimell.batgimzoapp.BuildConfig
 
+/** A provider of device location fixes. Callers must hold the location permission. */
+interface LocationSource {
+    /** Request a single fix, delivered to [onLocation] if one is obtained. */
+    fun requestOneTimeLocation(onLocation: (Location) -> Unit)
+
+    /** Start delivering fixes to [onLocation] about every [intervalMillis]. */
+    fun startPeriodicUpdates(intervalMillis: Long, onLocation: (Location) -> Unit)
+
+    fun stopPeriodicUpdates()
+}
+
+/**
+ * Delivers location fixes to [onLocationUpdate].
+ *
+ * Uses the Google Play Services fused provider when it is available, otherwise falls back to
+ * the platform LocationManager, so that the app also works on devices without Google Play
+ * Services. The source is chosen lazily on first use.
+ */
 class LocationTracker(
     private val context: Context,
     private val onLocationUpdate: (Location) -> Unit
 ) {
-    private val fusedClient = LocationServices.getFusedLocationProviderClient(context)
-    private var callback: LocationCallback? = null
+    private val source: LocationSource by lazy {
+        if (FusedLocationSource.isAvailable(context)) {
+            Timber.i("Using Google Play Services fused location")
+            FusedLocationSource(context)
+        } else {
+            Timber.i("Google Play Services unavailable; using platform LocationManager")
+            PlatformLocationSource(context)
+        }
+    }
+    private var updating = false
 
-    @SuppressLint("MissingPermission")
     fun requestOneTimeLocation() {
         if (!hasPermission())
             return
@@ -53,17 +70,11 @@ class LocationTracker(
         if (BuildConfig.DEBUG)
             Timber.d("Requesting one off location")
 
-        fusedClient.getCurrentLocation(
-            Priority.PRIORITY_HIGH_ACCURACY,
-            CancellationTokenSource().token
-        ).addOnSuccessListener { location ->
-            if (location != null) onLocationUpdate(location)
-        }
+        source.requestOneTimeLocation(onLocationUpdate)
     }
 
-    @SuppressLint("MissingPermission")
     fun startPeriodicUpdates(intervalMillis: Long = TEN_MINUTES_MS) {
-        if (callback != null || !hasPermission())
+        if (updating || !hasPermission())
             return
 
         // Fresh fix now; then refresh on the long interval while live.
@@ -71,25 +82,19 @@ class LocationTracker(
 
         if (BuildConfig.DEBUG)
             Timber.d("Starting periodic location updates (interval=${intervalMillis}ms)")
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, intervalMillis)
-            .setMinUpdateIntervalMillis(intervalMillis)
-            .setMinUpdateDistanceMeters(0f)
-            .build()
 
-        callback = object : LocationCallback() {
-            override fun onLocationResult(result: LocationResult) {
-                result.lastLocation?.let(onLocationUpdate)
-            }
-        }
-
-        fusedClient.requestLocationUpdates(request, callback!!, Looper.getMainLooper())
+        updating = true
+        source.startPeriodicUpdates(intervalMillis, onLocationUpdate)
     }
 
     fun stopPeriodicUpdates() {
+        if (!updating)
+            return
+
         if (BuildConfig.DEBUG)
             Timber.d("Stopping periodic location updates")
-        callback?.let { fusedClient.removeLocationUpdates(it) }
-        callback = null
+        source.stopPeriodicUpdates()
+        updating = false
     }
 
     private fun hasPermission(): Boolean {

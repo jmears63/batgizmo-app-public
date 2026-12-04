@@ -28,7 +28,7 @@ android {
         applicationId = "uk.org.gimell.batgizmoapp"
         minSdk = 29
         targetSdk = 37
-        versionCode = 56
+        versionCode = 59
         versionName = "main"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
