@@ -151,14 +151,14 @@ class MlStftParamsTest {
         assertEquals(227, stft.keptFreqBins())
         val preprocess = family.getJSONObject("preprocess")
         assertEquals(true, preprocess.optBoolean("pcen", false))
-        assertEquals(true, preprocess.optBoolean("subtractNoiseBaseline", false))
-        // Training blurs with sigma_f_bins = sigma_t_bins = 1.
-        assertEquals(1.0, preprocess.getDouble("gaussianSigmaFreqBins"), 0.0)
-        assertEquals(1.0, preprocess.getDouble("gaussianSigmaTimeBins"), 0.0)
+        // Training feeds the network PCEN only: no baseline, no blur.
+        assertEquals(false, preprocess.optBoolean("subtractNoiseBaseline", false))
+        assertEquals(0.0, preprocess.optDouble("gaussianSigmaTimeBins", 0.0), 0.0)
+        assertEquals(0.15, family.getDouble("detectionThreshold"), 0.0)
         val labels = JSONObject(
             File(root, "variants/filter/labels.json").readText()
         ).getJSONArray("labels")
-        // One label per time column of the heatmap outputs.
+        // One label per time column of the profiles output.
         assertEquals(497, labels.length())
     }
 

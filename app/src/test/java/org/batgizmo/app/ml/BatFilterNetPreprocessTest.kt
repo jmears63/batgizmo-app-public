@@ -55,29 +55,23 @@ class BatFilterNetPreprocessTest {
     }
 
     @Test
-    fun gaussianBlurMatchesTrainingInBothAxes() {
+    fun gaussianBlurMatchesTrainingAlongTime() {
         val values = blurInput.copyOf()
-        gaussianBlurInPlace(values, nFrames = 4, nFreqBins = 5, sigmaFreqBins = 1f, sigmaTimeBins = 1f)
+        gaussianBlurInPlace(values, nFrames = 4, nFreqBins = 5, sigmaTimeBins = 1f)
         val expected = floatArrayOf(
-            0.535838f, 0.460297f, 0.414988f, 0.373720f, 0.302965f,
-            0.569943f, 0.504634f, 0.449741f, 0.409975f, 0.348455f,
-            0.585812f, 0.557519f, 0.503176f, 0.421978f, 0.339873f,
-            0.647524f, 0.587681f, 0.517067f, 0.417680f, 0.324135f,
+            0.622186f, 0.375454f, 0.407369f, 0.464551f, 0.218247f,
+            0.625065f, 0.487437f, 0.388154f, 0.515391f, 0.266701f,
+            0.598994f, 0.575739f, 0.502288f, 0.466458f, 0.264878f,
+            0.708755f, 0.533370f, 0.572189f, 0.427599f, 0.252174f,
         )
         assertArrayEquals(expected, values, 1e-5f)
     }
 
     @Test
-    fun gaussianBlurSkipsAxisWithZeroSigma() {
+    fun gaussianBlurSkipsZeroSigma() {
         val values = blurInput.copyOf()
-        gaussianBlurInPlace(values, nFrames = 4, nFreqBins = 5, sigmaFreqBins = 1f, sigmaTimeBins = 0f)
-        val expected = floatArrayOf(
-            0.454146f, 0.428973f, 0.412592f, 0.325114f, 0.217176f,
-            0.739349f, 0.502956f, 0.383406f, 0.471087f, 0.495201f,
-            0.382810f, 0.576447f, 0.594897f, 0.410213f, 0.267633f,
-            0.762812f, 0.601756f, 0.494077f, 0.416939f, 0.335417f,
-        )
-        assertArrayEquals(expected, values, 1e-5f)
+        gaussianBlurInPlace(values, nFrames = 4, nFreqBins = 5, sigmaTimeBins = 0f)
+        assertArrayEquals(blurInput, values, 0f)
     }
 
     @Test
@@ -95,12 +89,12 @@ class BatFilterNetPreprocessTest {
         val inputScale = 2147483648.0 / (512 / 2.0)
         pcenMagnitudeInPlace(values, 6, 3, pcenSmoothCoeff(256_000f), inputScale)
         val expected = floatArrayOf(
-            4.113000f, 4.096148f, 4.103432f,
-            1.763448f, 2.048983f, 2.873520f,
-            2.021860f, 1.238810f, 1.948525f,
-            2.358318f, 2.748841f, 2.022242f,
-            1.881349f, 1.526597f, 0.147277f,
-            1.358119f, 0.453562f, 1.249750f,
+            11.389338f, 11.348073f, 11.365910f,
+            5.411719f, 6.147981f, 8.244118f,
+            6.006424f, 3.972859f, 5.845791f,
+            6.823567f, 7.803459f, 5.979967f,
+            5.589900f, 4.686006f, 0.650316f,
+            4.203989f, 1.685614f, 3.860470f,
         )
         assertArrayEquals(expected, values, 1e-4f)
     }

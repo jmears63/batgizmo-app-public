@@ -103,13 +103,10 @@ data class MlModelDescriptor(
      */
     val subtractNoiseBaseline: Boolean = false,
     /**
-     * Sigma, in spectrogram bins, of the separable Gaussian blur applied
-     * along frequency after the other preprocessing. From family.json
-     * `preprocess.gaussianSigmaFreqBins`; omitted or 0 means no blur on
-     * that axis.
+     * Sigma, in spectrogram bins, of the Gaussian blur applied along time
+     * after the other preprocessing. From family.json
+     * `preprocess.gaussianSigmaTimeBins`; omitted or 0 means no blur.
      */
-    val gaussianSigmaFreqBins: Float = 0f,
-    /** Like [gaussianSigmaFreqBins], along time (`gaussianSigmaTimeBins`). */
     val gaussianSigmaTimeBins: Float = 0f,
 ) {
     /** Stable label keys; computed once (BirdNET has ~6.5k classes). */

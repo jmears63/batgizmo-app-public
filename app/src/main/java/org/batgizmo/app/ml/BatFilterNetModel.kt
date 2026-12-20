@@ -52,35 +52,35 @@ class BatFilterNetModel(
         PCEN_AUDIO_SCALE / (requireNotNull(descriptor.stft).fftSize / 2.0)
 
     /**
-     * Same order as training: PCEN, per-band baseline subtraction, then the
-     * Gaussian blur.
+     * Training feeds the network the PCEN spectrogram only. Baseline
+     * subtraction and time-axis Gaussian blur stay available when a pack
+     * still asks for them.
      */
     override fun preprocessSpectrogram(
         values: FloatArray,
         nFrames: Int,
         nFreqBins: Int,
     ): FloatArray {
-        val sigmaFreq = descriptor.gaussianSigmaFreqBins
         val sigmaTime = descriptor.gaussianSigmaTimeBins
-        if (!descriptor.pcen && !descriptor.subtractNoiseBaseline &&
-            sigmaFreq <= 0f && sigmaTime <= 0f
-        ) {
+        if (!descriptor.pcen && !descriptor.subtractNoiseBaseline && sigmaTime <= 0f) {
             return values
         }
         // When PCEN is on, the shared STFT already emits unnormalized |X|.
-        val out = stageTimer.time("preprocess-copy") { values.copyOf() }
+        val out = stageTimer.time("copy-spectrogram") { values.copyOf() }
         if (descriptor.pcen) {
             stageTimer.time("pcen") {
                 pcenMagnitudeInPlace(out, nFrames, nFreqBins, pcenCoeff, pcenInputScale)
             }
         }
         if (descriptor.subtractNoiseBaseline) {
-            stageTimer.time("baseline") {
+            stageTimer.time("subtract-band-mean") {
                 subtractBandMeanInPlace(out, nFrames, nFreqBins)
             }
         }
-        stageTimer.time("blur") {
-            gaussianBlurInPlace(out, nFrames, nFreqBins, sigmaFreq, sigmaTime)
+        if (sigmaTime > 0f) {
+            stageTimer.time("gaussian-blur") {
+                gaussianBlurInPlace(out, nFrames, nFreqBins, sigmaTime)
+            }
         }
         return out
     }
@@ -113,7 +113,7 @@ class BatFilterNetModel(
 private const val PCEN_GAIN = 0.98
 private const val PCEN_BIAS = 2.0
 private const val PCEN_POWER = 0.5
-private const val PCEN_TIME_CONSTANT_S = 0.400
+private const val PCEN_TIME_CONSTANT_S = 2.4
 private const val PCEN_EPS = 1e-6
 private const val PCEN_LIBROSA_HOP = 512.0
 private const val PCEN_SR_DIVISOR = 10.0
@@ -263,29 +263,20 @@ private fun blurLinesInPlace(
 }
 
 /**
- * Separable Gaussian blur, matching training's `apply_anisotropic_gaussian`:
- * [sigmaFreqBins] along frequency, then [sigmaTimeBins] along time, each
- * skipped when not positive. [values] is frame-major.
+ * Gaussian blur along time, skipped when [sigmaTimeBins] is not positive.
+ * [values] is frame-major.
  */
 internal fun gaussianBlurInPlace(
     values: FloatArray,
     nFrames: Int,
     nFreqBins: Int,
-    sigmaFreqBins: Float,
     sigmaTimeBins: Float,
 ) {
     require(values.size == nFrames * nFreqBins) {
         "spectrogram size ${values.size} != $nFrames * $nFreqBins"
     }
-    require(sigmaFreqBins >= 0f && sigmaTimeBins >= 0f) {
-        "gaussian sigmas must be >= 0, got $sigmaFreqBins, $sigmaTimeBins"
-    }
-    if (sigmaFreqBins > 0f) {
-        blurLinesInPlace(
-            values, gaussianKernel(sigmaFreqBins.toDouble()),
-            lineCount = nFrames, lineLength = nFreqBins,
-            lineStep = nFreqBins, elementStep = 1,
-        )
+    require(sigmaTimeBins >= 0f) {
+        "gaussian sigma must be >= 0, got $sigmaTimeBins"
     }
     if (sigmaTimeBins > 0f) {
         blurLinesInPlace(

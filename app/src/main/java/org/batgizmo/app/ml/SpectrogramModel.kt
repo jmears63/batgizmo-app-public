@@ -59,8 +59,7 @@ abstract class SpectrogramModel(
     private val hetrefLowIndex: Int?
     private val hetrefHighIndex: Int?
     private val hetrefMidIndex: Int?
-    private val centrePeaksIndex: Int?
-    private val lengthIndex: Int?
+    private val profilesIndex: Int?
     /** Outputs copied back from the graph; the others are never read. */
     private val consumedOutputIndices: Set<Int>
 
@@ -84,7 +83,7 @@ abstract class SpectrogramModel(
     private var hetrefMidHz: FloatArray = FloatArray(0)
     /** Per-bin heterodyne reference used for labels and chirps. */
     private var hetrefHz: FloatArray = FloatArray(0)
-    /** Chirps from the last [predict] of a `centre_peaks` graph; null for other graphs. */
+    /** Chirps from the last [predict] of a profiles graph; null for other graphs. */
     private var heatmapChirps: List<SpectrogramChirp>? = null
 
     init {
@@ -138,8 +137,7 @@ abstract class SpectrogramModel(
         hetrefLowIndex = resolved.hetrefLowIndex
         hetrefHighIndex = resolved.hetrefHighIndex
         hetrefMidIndex = resolved.hetrefMidIndex
-        centrePeaksIndex = resolved.centrePeaksIndex
-        lengthIndex = resolved.lengthIndex
+        profilesIndex = resolved.profilesIndex
         consumedOutputIndices = resolved.consumedIndices
         Timber.i(
             "SpectrogramModel[${descriptor.id}]: reading outputs $consumedOutputIndices of " +
@@ -183,14 +181,18 @@ abstract class SpectrogramModel(
             "preprocessed spectrogram size ${prepared.size} != $nFrames * $nFreqBins " +
                 "(model ${descriptor.id})"
         }
-        val flat = stageTimer.time("transpose") {
+        val flat = stageTimer.time("pack-nchw") {
             flattenFloats(spectrogramToNchw(prepared, nFrames, nFreqBins))
         }
         val outputs = session.run(flat, consumedOutputIndices)
         val run = session.lastRunTimings
-        stageTimer.add("tflite-input-copy", run.inputCopyNs)
-        stageTimer.add("tflite-run[${session.deviceName}]", run.runNs)
-        stageTimer.add("tflite-output-copy", run.outputCopyNs)
+        stageTimer.add("write-input-buffer", run.inputCopyNs)
+        // GPU CompiledModel.run() only queues work; CPU run() waits until done.
+        val invokeStage =
+            if (session.onGpu) "enqueue-tflite[${session.deviceName}]"
+            else "run-tflite[${session.deviceName}]"
+        stageTimer.add(invokeStage, run.runNs)
+        stageTimer.add("wait-and-read-output", run.outputCopyNs)
         return List(outputs.size) { index ->
             SpectrogramOutput(session.outputShapes[index].copyOf(), outputs[index])
         }
@@ -217,10 +219,9 @@ abstract class SpectrogramModel(
     private fun predictTimed(input: MlModelInput): FloatArray {
         val outputs = infer(input)
         val labelCount = descriptor.labelCatalog.size
-        val peaksIndex = centrePeaksIndex
-        val lengthMapIndex = lengthIndex
-        if (peaksIndex != null && lengthMapIndex != null) {
-            return predictCentrePeaks(outputs[peaksIndex], outputs[lengthMapIndex], labelCount)
+        val profileIndex = profilesIndex
+        if (profileIndex != null) {
+            return predictProfiles(outputs[profileIndex], labelCount)
         }
         // A graph that omits these heads leaves the series at zero.
         presence = perBinOrZeros(outputs, presenceIndex, labelCount, "presence")
@@ -261,37 +262,31 @@ abstract class SpectrogramModel(
     }
 
     /**
-     * `centre_peaks` and `length_s` graph: extract the chirps, then fill the per-column
-     * series that labels and the label catalog are indexed by. A column with
-     * several chirps holds the most confident one. Returns the presence series.
+     * Profiles graph: extract the chirps from the `(1, 3C, T)` tensor, then
+     * fill the per-column series that labels and the label catalog are
+     * indexed by. A column with several chirps holds the most confident one.
+     * Returns the presence series.
      */
-    private fun predictCentrePeaks(
-        peaks: SpectrogramOutput,
-        lengths: SpectrogramOutput,
+    private fun predictProfiles(
+        profiles: SpectrogramOutput,
         labelCount: Int,
     ): FloatArray {
-        val shape = peaks.shape
-        require(shape.size == 4 && shape[2] == nFreqBins && shape[3] == nFrames) {
-            "centre_peaks shape ${shape.contentToString()} != [1, types, $nFreqBins, $nFrames] " +
+        val shape = profiles.shape
+        val nTypes = profileTypeCount(shape, nFrames)
+        require(nTypes > 0) {
+            "profiles shape ${shape.contentToString()} != [1, 3C, $nFrames] " +
                 "(model ${descriptor.id})"
-        }
-        require(lengths.shape.contentEquals(shape)) {
-            "length_s shape ${lengths.shape.contentToString()} != centre_peaks " +
-                "${shape.contentToString()} (model ${descriptor.id})"
         }
         require(nFrames == labelCount) {
             "$nFrames time columns != $labelCount labels (model ${descriptor.id})"
         }
-        val found = stageTimer.time("peaks") {
+        val found = stageTimer.time("extract-peaks") {
             extractChirpPeaks(
-                peakMaps = peaks.values,
-                lengthMapsS = lengths.values,
-                nTypes = shape[1],
-                nFreq = shape[2],
-                nTime = shape[3],
-                firstFrequencyBin = firstFrequencyBin,
-                fftSize = fftSize,
+                profiles = profiles.values,
+                nTypes = nTypes,
+                nTime = nFrames,
                 hopSamples = hopSamples,
+                fftSize = fftSize,
                 sampleRateHz = sampleRateHz,
             )
         }
@@ -309,7 +304,7 @@ abstract class SpectrogramModel(
     }
 
     /**
-     * Chirps from the last [predict], in time order. A `centre_peaks` graph
+     * Chirps from the last [predict], in time order. A profiles graph
      * yields its extracted peaks at or above [threshold]; any other graph
      * goes through [spectrogramChirps].
      */
@@ -397,15 +392,13 @@ internal data class SpectrogramOutputIndices(
     val hetrefLowIndex: Int?,
     val hetrefHighIndex: Int?,
     val hetrefMidIndex: Int?,
-    /** `centre_peaks` `[1, types, freq, time]` heatmap of a heatmap graph. */
-    val centrePeaksIndex: Int? = null,
-    /** `length_s` `[1, types, freq, time]` chirp lengths, read at the peaks. */
-    val lengthIndex: Int? = null,
+    /** `profiles` `[1, 3C, time]` temporal profiles of a BatFilterNet graph. */
+    val profilesIndex: Int? = null,
 ) {
     /** Every output the model reads back; all others are left uncopied. */
     val consumedIndices: Set<Int> = listOfNotNull(
         presenceIndex, fmaxeIndex, pulseLengthIndex, typeProbIndex,
-        hetrefLowIndex, hetrefHighIndex, hetrefMidIndex, centrePeaksIndex, lengthIndex,
+        hetrefLowIndex, hetrefHighIndex, hetrefMidIndex, profilesIndex,
     ).toSet()
 }
 
@@ -438,11 +431,15 @@ internal fun resolveSpectrogramOutputs(
 
     val order = sortedExportOutputOrder(names)
 
-    // Graphs whose outputs are all `[1, types, freq, time]` heatmaps (type_probs,
-    // centre_probs, centre_peaks, length_s). Only centre_peaks and length_s are
-    // read, and [SpectrogramModel.predict] extracts the chirps from them. The
-    // per-bin heads stay unresolved.
-    if (shapes.all { it.size == 4 }) {
+    // Graphs whose output is the `[1, 3C, time]` profiles tensor (confidence,
+    // frequency kHz, length s). [SpectrogramModel.predict] extracts the chirps
+    // from it. The per-bin heads stay unresolved.
+    val profiles = named("profiles")
+        ?: names.indices.firstOrNull { profileTypeCount(shapes[it], labelCount) > 0 }
+    if (profiles != null) {
+        require(profileTypeCount(shapes[profiles], labelCount) > 0) {
+            "profiles shape ${shapes[profiles].contentToString()} is not [1, 3C, $labelCount]"
+        }
         return SpectrogramOutputIndices(
             presenceIndex = null,
             fmaxeIndex = null,
@@ -451,8 +448,7 @@ internal fun resolveSpectrogramOutputs(
             hetrefLowIndex = null,
             hetrefHighIndex = null,
             hetrefMidIndex = null,
-            centrePeaksIndex = named("centre_peaks") ?: order.getOrNull(2),
-            lengthIndex = named("length_s") ?: order.getOrNull(3),
+            profilesIndex = profiles,
         )
     }
     // A single output is the type-occupancy heatmap alone: none of the
@@ -508,6 +504,21 @@ internal fun resolveSpectrogramOutputs(
         hetrefHighIndex = hetrefHigh,
         hetrefMidIndex = hetrefMid,
     )
+}
+
+/**
+ * Chirp-type count of a profiles tensor whose last axis is [nTime], else 0.
+ * Accepts `[3C, nTime]` or `[1, 3C, nTime]`. `C` is `channels / 3`.
+ */
+internal fun profileTypeCount(shape: IntArray, nTime: Int): Int {
+    if (shape.isEmpty() || shape.last() != nTime) return 0
+    val channels = when (shape.size) {
+        2 -> shape[0]
+        3 -> if (shape[0] == 1 || shape[0] == -1) shape[1] else 0
+        else -> 0
+    }
+    if (channels <= 0 || channels % 3 != 0) return 0
+    return channels / 3
 }
 
 /**

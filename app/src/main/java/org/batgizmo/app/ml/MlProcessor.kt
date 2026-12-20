@@ -1195,9 +1195,9 @@ class MlProcessor(
             val inferQueueWaitMs = inferStartedAtMs - job.inferQueuedAtElapsedRealtimeMs
             val totalMs = SystemClock.elapsedRealtime() - job.queuedAtElapsedRealtimeMs
             val timing =
-                "queue ${job.queueWaitMs} ms, resample ${job.resampleMs} ms, " +
+                "job-queue-wait ${job.queueWaitMs} ms, resample ${job.resampleMs} ms, " +
                     "stft ${formatMs(job.stftMs)} ms, " +
-                    "input-prep ${formatMs(job.spectrogramPrepMs)} ms, " +
+                    "spectrogram-prep ${formatMs(job.spectrogramPrepMs)} ms, " +
                     "infer-queue ${job.inferQueueLengthWhenQueued} deep / $inferQueueWaitMs ms, " +
                     "infer $inferMs ms, total $totalMs ms"
             val where =
@@ -1224,7 +1224,7 @@ class MlProcessor(
                 e,
                 "MlProcessor[${worker.descriptor.id}]: inference failed on buffer " +
                     "#${job.bufferId} offset ${job.streamSampleOffset} " +
-                    "(queue ${job.queueWaitMs} ms, resample ${job.resampleMs} ms, " +
+                    "(job-queue-wait ${job.queueWaitMs} ms, resample ${job.resampleMs} ms, " +
                     "total $totalMs ms)"
             )
             completedResult()

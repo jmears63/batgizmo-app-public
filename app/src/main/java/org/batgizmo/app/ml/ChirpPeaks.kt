@@ -22,18 +22,26 @@
 
 package org.batgizmo.app.ml
 
+/** BatFilterNet `model_defaults.PEAK_NMS_KERNEL`: temporal NMS window, in columns. */
+internal const val PEAK_NMS_KERNEL = 5
+
+/** BatFilterNet `model_defaults.PEAK_MIN_CONFIDENCE`: peaks must exceed this. */
+internal const val PEAK_MIN_CONFIDENCE = 0.15f
+
 /** BatFilterNet `model_defaults.PEAK_MAX_COUNT`: peaks kept, by confidence. */
 internal const val PEAK_MAX_COUNT = 10
 
 /** BatFilterNet `model_defaults.PEAK_EDGE_MARGIN_S`: clip-edge exclusion. */
 internal const val PEAK_EDGE_MARGIN_S = 0.025
 
+/** Profile frequency channels are kHz; multiply by this to recover Hz. */
+internal const val PROFILE_KHZ_TO_HZ = 1000f
+
 /**
- * One detected chirp from the `centre_peaks` heatmap.
+ * One detected chirp from the exported temporal profiles.
  *
- * [column] is the time column, [timeS] its centre, and [frequencyHz] the
- * row's frequency, which is the chirp type's heterodyne reference.
- * [lengthS] is the chirp length read from the `length_s` map at the peak.
+ * [column] is the time column, [timeS] its centre, and [frequencyHz] /
+ * [lengthS] the profile values at that column.
  */
 internal data class ChirpPeak(
     val confidence: Float,
@@ -91,71 +99,80 @@ internal fun suppressTimeOverlaps(peaks: List<ChirpPeak>): List<ChirpPeak> {
 }
 
 /**
- * Final detections from the network's `centre_peaks` and `length_s` maps,
- * following the Python postprocess in BatFilterNet NETWORK.md ("Peak
- * extraction").
+ * Final detections from the exported `(3C, T)` profiles, following the
+ * Python postprocess in BatFilterNet NETWORK.md ("Peak extraction").
  *
- * [peakMaps] and [lengthMapsS] are `[nTypes, nFreq, nTime]` row-major. The
- * network has already applied 5×5 non-maximum suppression and the confidence
- * threshold, so every non-zero cell of [peakMaps] is a candidate. This then:
+ * [profiles] is channel-major: `C` confidence rows, then `C` frequency (kHz)
+ * rows, then `C` length (s) rows, each of length [nTime]. Frequency is
+ * converted to Hz on the returned peaks. This then:
  *
- * 1. flattens the cells into peaks, each reading its length from the same
- *    cell of [lengthMapsS],
- * 2. keeps the [maxCount] most confident (ties: earlier time, then lower
- *    frequency),
+ * 1. marks a column as a peak of type `c` when its confidence equals the
+ *    maximum of the [PEAK_NMS_KERNEL]-column window around it (plateau ties
+ *    all survive) and exceeds [minConfidence],
+ * 2. reads frequency and length from the profiles at that column,
  * 3. drops peaks whose centre is within [edgeMarginS] of either clip end,
- * 4. removes time overlaps with [suppressTimeOverlaps].
+ * 4. keeps the [maxCount] most confident remaining peaks (ties: earlier
+ *    time, then lower frequency),
+ * 5. removes time overlaps with [suppressTimeOverlaps].
  *
  * The result is in time order.
  */
 internal fun extractChirpPeaks(
-    peakMaps: FloatArray,
-    lengthMapsS: FloatArray,
+    profiles: FloatArray,
     nTypes: Int,
-    nFreq: Int,
     nTime: Int,
-    firstFrequencyBin: Int,
-    fftSize: Int,
     hopSamples: Int,
+    fftSize: Int,
     sampleRateHz: Int,
+    minConfidence: Float = PEAK_MIN_CONFIDENCE,
     maxCount: Int = PEAK_MAX_COUNT,
     edgeMarginS: Double = PEAK_EDGE_MARGIN_S,
 ): List<ChirpPeak> {
-    require(peakMaps.size == nTypes * nFreq * nTime && lengthMapsS.size == peakMaps.size) {
-        "centre_peaks size ${peakMaps.size}, length_s size ${lengthMapsS.size} " +
-            "!= $nTypes * $nFreq * $nTime"
+    require(nTypes > 0 && nTime >= 0) {
+        "profiles need a positive type count and a non-negative time length, " +
+            "got nTypes=$nTypes nTime=$nTime"
     }
+    require(profiles.size == 3 * nTypes * nTime) {
+        "profiles size ${profiles.size} != 3 * $nTypes * $nTime"
+    }
+    val half = PEAK_NMS_KERNEL / 2
     val candidates = ArrayList<ChirpPeak>()
     for (type in 0 until nTypes) {
-        for (row in 0 until nFreq) {
-            val base = (type * nFreq + row) * nTime
-            for (column in 0 until nTime) {
-                val confidence = peakMaps[base + column]
-                if (confidence == 0f) continue
-                candidates.add(
-                    ChirpPeak(
-                        confidence = confidence,
-                        typeIndex = type,
-                        frequencyHz = heatmapRowFrequencyHz(
-                            row, firstFrequencyBin, fftSize, sampleRateHz,
-                        ),
-                        column = column,
-                        timeS = heatmapColumnTimeS(column, hopSamples, sampleRateHz),
-                        lengthS = lengthMapsS[base + column],
-                    )
-                )
+        val confidenceBase = type * nTime
+        val frequencyBase = (nTypes + type) * nTime
+        val lengthBase = (2 * nTypes + type) * nTime
+        for (column in 0 until nTime) {
+            val confidence = profiles[confidenceBase + column]
+            if (confidence <= minConfidence) continue
+            var windowMax = confidence
+            val from = (column - half).coerceAtLeast(0)
+            val to = (column + half).coerceAtMost(nTime - 1)
+            for (other in from..to) {
+                val value = profiles[confidenceBase + other]
+                if (value > windowMax) windowMax = value
             }
+            if (confidence < windowMax) continue
+            candidates.add(
+                ChirpPeak(
+                    confidence = confidence,
+                    typeIndex = type,
+                    frequencyHz = profiles[frequencyBase + column] * PROFILE_KHZ_TO_HZ,
+                    column = column,
+                    timeS = heatmapColumnTimeS(column, hopSamples, sampleRateHz),
+                    lengthS = profiles[lengthBase + column],
+                )
+            )
         }
     }
     val earliestS = edgeMarginS
     val latestS = heatmapDurationS(nTime, hopSamples, fftSize, sampleRateHz) - edgeMarginS
-    val interior = candidates
+    val interior = candidates.filter { it.timeS > earliestS && it.timeS < latestS }
+    val top = interior
         .sortedWith(
             compareByDescending<ChirpPeak> { it.confidence }
                 .thenBy { it.timeS }
                 .thenBy { it.frequencyHz }
         )
         .take(maxCount)
-        .filter { it.timeS > earliestS && it.timeS < latestS }
-    return suppressTimeOverlaps(interior)
+    return suppressTimeOverlaps(top)
 }

@@ -1129,8 +1129,6 @@ object MlCatalog {
          * Omitted means false.
          */
         val subtractNoiseBaseline: Boolean,
-        /** `preprocess.gaussianSigmaFreqBins`; omitted means 0 (no blur). */
-        val gaussianSigmaFreqBins: Float,
         /** `preprocess.gaussianSigmaTimeBins`; omitted means 0 (no blur). */
         val gaussianSigmaTimeBins: Float,
     )
@@ -1187,7 +1185,6 @@ object MlCatalog {
             liveSystem = json.optBoolean("liveSystem", false),
             pcen = preprocess.pcen,
             subtractNoiseBaseline = preprocess.subtractNoiseBaseline,
-            gaussianSigmaFreqBins = preprocess.gaussianSigmaFreqBins,
             gaussianSigmaTimeBins = preprocess.gaussianSigmaTimeBins,
         )
     }
@@ -1195,7 +1192,6 @@ object MlCatalog {
     private data class PreprocessFlags(
         val pcen: Boolean,
         val subtractNoiseBaseline: Boolean,
-        val gaussianSigmaFreqBins: Float,
         val gaussianSigmaTimeBins: Float,
     )
 
@@ -1205,7 +1201,6 @@ object MlCatalog {
             return PreprocessFlags(
                 pcen = false,
                 subtractNoiseBaseline = false,
-                gaussianSigmaFreqBins = 0f,
                 gaussianSigmaTimeBins = 0f,
             )
         }
@@ -1213,7 +1208,6 @@ object MlCatalog {
         return PreprocessFlags(
             pcen = block.optBoolean("pcen", false),
             subtractNoiseBaseline = block.optBoolean("subtractNoiseBaseline", false),
-            gaussianSigmaFreqBins = block.optDouble("gaussianSigmaFreqBins", 0.0).toFloat(),
             gaussianSigmaTimeBins = block.optDouble("gaussianSigmaTimeBins", 0.0).toFloat(),
         )
     }
@@ -1274,7 +1268,6 @@ object MlCatalog {
             liveSystem = family.liveSystem,
             pcen = family.pcen,
             subtractNoiseBaseline = family.subtractNoiseBaseline,
-            gaussianSigmaFreqBins = family.gaussianSigmaFreqBins,
             gaussianSigmaTimeBins = family.gaussianSigmaTimeBins,
         )
     }

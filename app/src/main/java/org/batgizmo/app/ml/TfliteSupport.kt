@@ -194,8 +194,10 @@ class CompiledModelSession(
     }
 
     /**
-     * Phase times of the most recent [run]: writing the input tensor, the
-     * network itself, and reading back the requested outputs. Zero before
+     * Phase times of the most recent [run]: writing the input tensor,
+     * calling [CompiledModel.run], and waiting for / reading back the
+     * requested outputs. On the GPU, [CompiledModel.run] only queues work
+     * and [TensorBuffer.readFloat] waits until it finishes. Zero before
      * the first run.
      */
     var lastRunTimings: RunTimings = RunTimings(0L, 0L, 0L)
@@ -235,7 +237,7 @@ fun openCompiledSession(
 ): CompiledModelSession {
     val resolvedPath = resolvedModelPath(root, relativePath)
     val meta = readTensorMeta(assets, root, relativePath, numThreads, concreteInputShape)
-    var onGpu = true
+    var onGpu = false
     val compiled = try {
         compileModel(assets, root, relativePath, gpuOptions(numThreads))
     } catch (e: Exception) {

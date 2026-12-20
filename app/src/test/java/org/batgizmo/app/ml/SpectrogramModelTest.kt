@@ -109,31 +109,27 @@ class SpectrogramModelTest {
     }
 
     @Test
-    fun heatmapGraphReadsOnlyCentrePeaksAndLength() {
-        val heatmap = intArrayOf(1, 4, 227, 497)
-        // litert_torch export names: type_probs, centre_probs, centre_peaks, length_s.
+    fun profilesGraphReadsTheSingleProfilesTensor() {
         val resolved = resolveSpectrogramOutputs(
-            names = listOf("output_0", "output_1", "output_2", "output_3"),
-            shapes = listOf(heatmap, heatmap, heatmap, heatmap),
-            labelCount = 155,
+            names = listOf("serving_default_output_0_output"),
+            shapes = listOf(intArrayOf(1, 12, 497)),
+            labelCount = 497,
         )
-        assertEquals(2, resolved.centrePeaksIndex)
-        assertEquals(3, resolved.lengthIndex)
+        assertEquals(0, resolved.profilesIndex)
         assertEquals(null, resolved.presenceIndex)
-        assertEquals(setOf(2, 3), resolved.consumedIndices)
+        assertEquals(setOf(0), resolved.consumedIndices)
+        assertEquals(4, profileTypeCount(intArrayOf(1, 12, 497), 497))
     }
 
     @Test
-    fun heatmapGraphPrefersOutputNamesForCentrePeaksAndLength() {
-        val heatmap = intArrayOf(1, 4, 227, 497)
+    fun profilesGraphPrefersTheProfilesOutputName() {
         val resolved = resolveSpectrogramOutputs(
-            names = listOf("length_s", "centre_peaks", "type_probs", "centre_probs"),
-            shapes = listOf(heatmap, heatmap, heatmap, heatmap),
-            labelCount = 155,
+            names = listOf("aux", "profiles"),
+            shapes = listOf(intArrayOf(1, 4, 497), intArrayOf(1, 12, 497)),
+            labelCount = 497,
         )
-        assertEquals(1, resolved.centrePeaksIndex)
-        assertEquals(0, resolved.lengthIndex)
-        assertEquals(setOf(0, 1), resolved.consumedIndices)
+        assertEquals(1, resolved.profilesIndex)
+        assertEquals(setOf(1), resolved.consumedIndices)
     }
 
     @Test
