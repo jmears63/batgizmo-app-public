@@ -147,9 +147,8 @@ private object TfliteRunTiming {
 /**
  * A compiled model plus the buffers used for every run.
  *
- * Live and viewer inference both open models through [openCompiledSession],
- * which requests the GPU and CPU accelerators together. [close] releases
- * the buffers, then the compiled model.
+ * Live and viewer inference both open models through [openCompiledSession].
+ * [close] releases the buffers, then the compiled model.
  */
 class CompiledModelSession(
     private val compiled: CompiledModel,
@@ -223,10 +222,12 @@ class CompiledModelSession(
 /**
  * Compile [relativePath] for inference.
  *
- * The GPU and CPU accelerators are requested together. Ops OpenCL cannot run
- * stay on the CPU. If the device cannot compile for the GPU at all, the same
- * file is compiled for the CPU. [concreteInputShape] is applied while reading
- * tensor metadata when the file still has a dynamic dimension.
+ * When [onGpu] is true, the GPU and CPU accelerators are requested together.
+ * Ops OpenCL cannot run stay on the CPU. If the device cannot compile for
+ * the GPU at all, the same file is compiled for the CPU. When [onGpu] is
+ * false, the file is compiled for the CPU only. [concreteInputShape] is
+ * applied while reading tensor metadata when the file still has a dynamic
+ * dimension.
  */
 fun openCompiledSession(
     assets: AssetManager,
@@ -234,21 +235,26 @@ fun openCompiledSession(
     relativePath: String,
     numThreads: Int,
     concreteInputShape: IntArray? = null,
+    onGpu: Boolean = true,
 ): CompiledModelSession {
     val resolvedPath = resolvedModelPath(root, relativePath)
     val meta = readTensorMeta(assets, root, relativePath, numThreads, concreteInputShape)
-    var onGpu = false
-    val compiled = try {
-        compileModel(assets, root, relativePath, gpuOptions(numThreads))
-    } catch (e: Exception) {
-        onGpu = false
-        Timber.w(e, "CompiledModel GPU unavailable for $resolvedPath; using CPU")
+    var compiledOnGpu = onGpu
+    val compiled = if (!onGpu) {
         compileModel(assets, root, relativePath, cpuOptions(numThreads))
+    } else {
+        try {
+            compileModel(assets, root, relativePath, gpuOptions(numThreads))
+        } catch (e: Exception) {
+            compiledOnGpu = false
+            Timber.w(e, "CompiledModel GPU unavailable for $resolvedPath; using CPU")
+            compileModel(assets, root, relativePath, cpuOptions(numThreads))
+        }
     }
     return try {
         val inputs = compiled.createInputBuffers()
         val outputs = compiled.createOutputBuffers()
-        val device = if (onGpu) "GPU+CPU" else "CPU"
+        val device = if (compiledOnGpu) "GPU+CPU" else "CPU"
         Timber.i("CompiledModel loaded $resolvedPath on $device")
         CompiledModelSession(
             compiled = compiled,
@@ -259,7 +265,7 @@ fun openCompiledSession(
             outputNames = meta.outputNames,
             inputDataType = meta.inputDataType,
             outputDataTypes = meta.outputDataTypes,
-            onGpu = onGpu,
+            onGpu = compiledOnGpu,
             modelPath = resolvedPath,
         )
     } catch (t: Throwable) {
