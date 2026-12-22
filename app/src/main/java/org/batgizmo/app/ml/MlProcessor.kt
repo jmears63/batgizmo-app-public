@@ -1146,13 +1146,7 @@ class MlProcessor(
             var displayLabels: List<String>? = null
             val languageIndex = labelLanguageByModel[worker.descriptor.id] ?: 0
             val detections = ArrayList<MlDetection>()
-            fun addDetection(
-                index: Int,
-                score: Float,
-                hetref: Float? = null,
-                timeSec: Double? = null,
-                binIndex: Int? = null,
-            ) {
+            fun addDetection(index: Int, score: Float) {
                 if (index !in labelDiscard.indices ||
                     labelDiscard[index] ||
                     labelKeys[index] in suppressed
@@ -1166,21 +1160,21 @@ class MlProcessor(
                         label = autoId.detectionLabel(index, labels[index]),
                         confidence = score,
                         labelKey = labelKeys[index],
-                        hetref = hetref,
-                        timeSec = timeSec,
-                        binIndex = binIndex,
                     )
                 )
             }
             val spectrogram = autoId as? SpectrogramModel
             if (spectrogram != null) {
+                // Chirps are indexed by time bin and need no label catalog.
                 for (chirp in spectrogram.chirps(detectionThreshold)) {
-                    addDetection(
-                        chirp.binIndex,
-                        chirp.presence,
-                        hetref = chirp.hetrefHz,
-                        timeSec = chirp.timeSec,
-                        binIndex = chirp.binIndex,
+                    detections.add(
+                        MlDetection(
+                            label = autoId.detectionLabel(chirp.binIndex, ""),
+                            confidence = chirp.presence,
+                            hetref = chirp.hetrefHz,
+                            timeSec = chirp.timeSec,
+                            binIndex = chirp.binIndex,
+                        )
                     )
                 }
             } else {

@@ -1221,13 +1221,19 @@ object MlCatalog {
     ): MlModelDescriptor {
         val json = JSONObject(openUtf8Resource(assets, root, variantRelativeJson))
         val kind = if (json.has("kind")) parseKind(json.getString("kind")) else family.kind
-        val labelsRelative = json.getString("labels")
-        val labelsTable = parseLabelsJson(openUtf8Resource(assets, root, labelsRelative))
-
         if (kind == MlModelKind.SPECTROGRAM_TFLITE) {
             requireNotNull(family.stft) {
                 "spectrogram_tflite requires an stft block in family.json"
             }
+        }
+        // Spectrogram models report per-time-bin chirps, not classes, so
+        // they need no labels. Every other kind indexes its scores by label.
+        val labelsRelative = if (json.has("labels")) json.getString("labels") else null
+        val labelsTable = when {
+            labelsRelative != null ->
+                parseLabelsJson(openUtf8Resource(assets, root, labelsRelative))
+            kind == MlModelKind.SPECTROGRAM_TFLITE -> null
+            else -> error("variant.json \"labels\" is required for kind $kind")
         }
         val embeddings = when (kind) {
             MlModelKind.EMBED_THEN_CLASSIFY -> json.getString("embeddings")
@@ -1256,8 +1262,8 @@ object MlCatalog {
             overlapFraction = family.overlapFraction,
             minSampleRateHz = family.minSampleRateHz,
             detectionThreshold = peakParams?.minConfidence ?: family.detectionThreshold,
-            languages = labelsTable.languages,
-            labelCatalog = labelsTable.entries,
+            languages = labelsTable?.languages.orEmpty(),
+            labelCatalog = labelsTable?.entries.orEmpty(),
             resourcePaths = MlResourcePaths(
                 root = root,
                 embeddingsRelativeOrNull = embeddings,

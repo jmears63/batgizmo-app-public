@@ -155,11 +155,10 @@ class MlStftParamsTest {
         assertEquals(false, preprocess.optBoolean("subtractNoiseBaseline", false))
         assertEquals(0.0, preprocess.optDouble("gaussianSigmaTimeBins", 0.0), 0.0)
         assertEquals(0.1, family.getDouble("detectionThreshold"), 0.0)
-        val labels = JSONObject(
-            File(root, "variants/filter/labels.json").readText()
-        ).getJSONArray("labels")
-        // One label per time column of the profiles output.
-        assertEquals(497, labels.length())
+        // The variant ships no labels: chirps are indexed by time column.
+        val variant = JSONObject(File(root, "variants/filter/variant.json").readText())
+        assertEquals(false, variant.has("labels"))
+        assertEquals(false, File(root, "variants/filter/labels.json").exists())
     }
 
     @Test(expected = IllegalArgumentException::class)

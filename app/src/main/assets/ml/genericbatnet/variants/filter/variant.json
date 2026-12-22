@@ -1,6 +1,5 @@
 {
   "id": "genericbatnet/heatmap",
   "displayName": "Heatmap",
-  "model": "model.tflite",
-  "labels": "labels.json"
+  "model": "model.tflite"
 }

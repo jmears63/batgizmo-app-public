@@ -68,7 +68,7 @@ class SpectrogramModelTest {
             intArrayOf(1, 4, 155),
             intArrayOf(1, 155),
         )
-        val resolved = resolveSpectrogramOutputs(names, shapes, labelCount = 155)
+        val resolved = resolveSpectrogramOutputs(names, shapes, nBins = 155)
         assertEquals(1, resolved.presenceIndex)
         assertEquals(0, resolved.fmaxeIndex)
         assertEquals(3, resolved.pulseLengthIndex)
@@ -85,7 +85,7 @@ class SpectrogramModelTest {
             intArrayOf(1, 155),
             intArrayOf(1, 4, 155),
         )
-        val resolved = resolveSpectrogramOutputs(names, shapes, labelCount = 155)
+        val resolved = resolveSpectrogramOutputs(names, shapes, nBins = 155)
         assertEquals(0, resolved.presenceIndex)
         assertEquals(1, resolved.fmaxeIndex)
         assertEquals(2, resolved.pulseLengthIndex)
@@ -97,7 +97,7 @@ class SpectrogramModelTest {
         val resolved = resolveSpectrogramOutputs(
             names = listOf("type_probs"),
             shapes = listOf(intArrayOf(1, 4, 227, 497)),
-            labelCount = 155,
+            nBins = 155,
         )
         assertEquals(null, resolved.presenceIndex)
         assertEquals(null, resolved.fmaxeIndex)
@@ -113,7 +113,7 @@ class SpectrogramModelTest {
         val resolved = resolveSpectrogramOutputs(
             names = listOf("serving_default_output_0_output"),
             shapes = listOf(intArrayOf(1, 12, 497)),
-            labelCount = 497,
+            nBins = 497,
         )
         assertEquals(0, resolved.profilesIndex)
         assertEquals(null, resolved.presenceIndex)
@@ -126,7 +126,7 @@ class SpectrogramModelTest {
         val resolved = resolveSpectrogramOutputs(
             names = listOf("aux", "profiles"),
             shapes = listOf(intArrayOf(1, 4, 497), intArrayOf(1, 12, 497)),
-            labelCount = 497,
+            nBins = 497,
         )
         assertEquals(1, resolved.profilesIndex)
         assertEquals(setOf(1), resolved.consumedIndices)
@@ -234,7 +234,7 @@ class SpectrogramModelTest {
             intArrayOf(1, 155),
             intArrayOf(1, 155),
         )
-        val resolved = resolveSpectrogramOutputs(names, shapes, labelCount = 155)
+        val resolved = resolveSpectrogramOutputs(names, shapes, nBins = 155)
         assertEquals(1, resolved.presenceIndex)
         assertEquals(2, resolved.fmaxeIndex)
         assertEquals(3, resolved.pulseLengthIndex)

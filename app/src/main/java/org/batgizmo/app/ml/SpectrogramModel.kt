@@ -128,8 +128,8 @@ abstract class SpectrogramModel(
         }
         val outputNames = session.outputNames
         val outputShapes = session.outputShapes
-        val labelCount = descriptor.labelCatalog.size
-        val resolved = resolveSpectrogramOutputs(outputNames, outputShapes, labelCount)
+        // Every per-bin output has one value per time column of the clip.
+        val resolved = resolveSpectrogramOutputs(outputNames, outputShapes, nFrames)
         presenceIndex = resolved.presenceIndex
         fmaxeIndex = resolved.fmaxeIndex
         pulseLengthIndex = resolved.pulseLengthIndex
@@ -218,15 +218,14 @@ abstract class SpectrogramModel(
 
     private fun predictTimed(input: MlModelInput): FloatArray {
         val outputs = infer(input)
-        val labelCount = descriptor.labelCatalog.size
         val profileIndex = profilesIndex
         if (profileIndex != null) {
-            return predictProfiles(outputs[profileIndex], labelCount)
+            return predictProfiles(outputs[profileIndex])
         }
         // A graph that omits these heads leaves the series at zero.
-        presence = perBinOrZeros(outputs, presenceIndex, labelCount, "presence")
-        fmaxeHz = perBinOrZeros(outputs, fmaxeIndex, labelCount, "fmaxe")
-        pulseLengthS = perBinOrZeros(outputs, pulseLengthIndex, labelCount, "pulse length")
+        presence = perBinOrZeros(outputs, presenceIndex, nFrames, "presence")
+        fmaxeHz = perBinOrZeros(outputs, fmaxeIndex, nFrames, "fmaxe")
+        pulseLengthS = perBinOrZeros(outputs, pulseLengthIndex, nFrames, "pulse length")
 
         val typeIndex = typeProbIndex
         if (typeIndex != null) {
@@ -263,22 +262,15 @@ abstract class SpectrogramModel(
 
     /**
      * Profiles graph: extract the chirps from the `(1, 3C, T)` tensor, then
-     * fill the per-column series that labels and the label catalog are
-     * indexed by. A column with several chirps holds the most confident one.
-     * Returns the presence series.
+     * fill the per-column series. A column with several chirps holds the
+     * most confident one. Returns the presence series.
      */
-    private fun predictProfiles(
-        profiles: SpectrogramOutput,
-        labelCount: Int,
-    ): FloatArray {
+    private fun predictProfiles(profiles: SpectrogramOutput): FloatArray {
         val shape = profiles.shape
         val nTypes = profileTypeCount(shape, nFrames)
         require(nTypes > 0) {
             "profiles shape ${shape.contentToString()} != [1, 3C, $nFrames] " +
                 "(model ${descriptor.id})"
-        }
-        require(nFrames == labelCount) {
-            "$nFrames time columns != $labelCount labels (model ${descriptor.id})"
         }
         val peakParams = requireNotNull(descriptor.peakParams) {
             "profiles graph requires peak settings from model.export.json " +
@@ -298,8 +290,8 @@ abstract class SpectrogramModel(
                 nmsKernel = peakParams.windowColumns,
             )
         }
-        presence = FloatArray(labelCount)
-        hetrefHz = FloatArray(labelCount)
+        presence = FloatArray(nFrames)
+        hetrefHz = FloatArray(nFrames)
         for (peak in found) {
             if (peak.confidence <= presence[peak.column]) continue
             presence[peak.column] = peak.confidence
@@ -428,7 +420,7 @@ internal fun sortedExportOutputOrder(names: List<String>): List<Int> =
 internal fun resolveSpectrogramOutputs(
     names: List<String>,
     shapes: List<IntArray>,
-    labelCount: Int,
+    nBins: Int,
 ): SpectrogramOutputIndices {
     require(names.size == shapes.size && names.isNotEmpty()) {
         "spectrogram model output names/shapes mismatch"
@@ -443,10 +435,10 @@ internal fun resolveSpectrogramOutputs(
     // frequency kHz, length s). [SpectrogramModel.predict] extracts the chirps
     // from it. The per-bin heads stay unresolved.
     val profiles = named("profiles")
-        ?: names.indices.firstOrNull { profileTypeCount(shapes[it], labelCount) > 0 }
+        ?: names.indices.firstOrNull { profileTypeCount(shapes[it], nBins) > 0 }
     if (profiles != null) {
-        require(profileTypeCount(shapes[profiles], labelCount) > 0) {
-            "profiles shape ${shapes[profiles].contentToString()} is not [1, 3C, $labelCount]"
+        require(profileTypeCount(shapes[profiles], nBins) > 0) {
+            "profiles shape ${shapes[profiles].contentToString()} is not [1, 3C, $nBins]"
         }
         return SpectrogramOutputIndices(
             presenceIndex = null,
@@ -475,16 +467,16 @@ internal fun resolveSpectrogramOutputs(
         "pulse" to pulse,
     )) {
         if (index == null) continue
-        require(isPerBinOutput(shapes[index], labelCount)) {
-            "$label shape ${shapes[index].contentToString()} is not $labelCount"
+        require(isPerBinOutput(shapes[index], nBins)) {
+            "$label shape ${shapes[index].contentToString()} is not $nBins"
         }
     }
 
-    // Only a per-bin `[…, nTypes, labelCount]` tensor is a usable type head.
+    // Only a per-bin `[…, nTypes, nBins]` tensor is a usable type head.
     // The `[1, nTypes, freq, time]` heatmap form is not consumed yet.
-    val type = named("type_prob")?.takeIf { typeChannelCount(shapes[it], labelCount) > 0 }
-        ?: order.getOrNull(3)?.takeIf { typeChannelCount(shapes[it], labelCount) > 0 }
-        ?: shapes.indices.firstOrNull { typeChannelCount(shapes[it], labelCount) > 0 }
+    val type = named("type_prob")?.takeIf { typeChannelCount(shapes[it], nBins) > 0 }
+        ?: order.getOrNull(3)?.takeIf { typeChannelCount(shapes[it], nBins) > 0 }
+        ?: shapes.indices.firstOrNull { typeChannelCount(shapes[it], nBins) > 0 }
 
     val hetrefLow = named("hetref_low")
         ?: order.getOrNull(4)?.takeIf { order.size == 7 }
@@ -498,8 +490,8 @@ internal fun resolveSpectrogramOutputs(
         "hetref_mid" to hetrefMid,
     )) {
         if (index == null) continue
-        require(isPerBinOutput(shapes[index], labelCount)) {
-            "$label shape ${shapes[index].contentToString()} is not $labelCount"
+        require(isPerBinOutput(shapes[index], nBins)) {
+            "$label shape ${shapes[index].contentToString()} is not $nBins"
         }
     }
 
@@ -530,11 +522,11 @@ internal fun profileTypeCount(shape: IntArray, nTime: Int): Int {
 }
 
 /**
- * Number of type channels when [shape] ends with [labelCount] time bins,
+ * Number of type channels when [shape] ends with [nBins] time bins,
  * else 0. Accepts `[nTypes, nBins]` or `[1, nTypes, nBins]`.
  */
-internal fun typeChannelCount(shape: IntArray, labelCount: Int): Int {
-    if (shape.isEmpty() || shape.last() != labelCount) return 0
+internal fun typeChannelCount(shape: IntArray, nBins: Int): Int {
+    if (shape.isEmpty() || shape.last() != nBins) return 0
     return when (shape.size) {
         2 -> shape[0].takeIf { it > 0 } ?: 0
         3 -> if (shape[0] == 1 || shape[0] == -1) shape[1].takeIf { it > 0 } ?: 0 else 0
@@ -542,10 +534,10 @@ internal fun typeChannelCount(shape: IntArray, labelCount: Int): Int {
     }
 }
 
-private fun isPerBinOutput(shape: IntArray, labelCount: Int): Boolean {
+private fun isPerBinOutput(shape: IntArray, nBins: Int): Boolean {
     if (shape.size > 2) return false
     val flat = shape.fold(1) { acc, dim -> if (dim > 0) acc * dim else acc }
-    return flat == labelCount
+    return flat == nBins
 }
 
 /** Heterodyne reference in Hz, shown in kHz to 0.1 kHz. */

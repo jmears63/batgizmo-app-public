@@ -128,7 +128,8 @@ data class MlResourcePaths(
     val root: ModelResourceRoot,
     val embeddingsRelativeOrNull: String?,
     val classifierOrModel: String,
-    val labels: String,
+    /** Labels JSON path relative to [root]; null when the model needs no labels file. */
+    val labels: String?,
     /**
      * Optional species-range (geo) TFLite path relative to [root], e.g.
      * `../../BirdNET_…_MData_Model_FP16.tflite` for BirdNET.
