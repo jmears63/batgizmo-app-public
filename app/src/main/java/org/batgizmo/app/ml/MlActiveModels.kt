@@ -42,22 +42,18 @@ object MlActiveModels {
     fun companionModelIds(): List<String> = emptyList()
 
     /**
+     * Every `liveSystem` model that [resolve] adds for smart features.
+     * Callers must [MlCatalog.ensureInitialized] first.
+     */
+    fun liveSystemDescriptors(assets: AssetManager): List<MlModelDescriptor> =
+        liveSystemVariants(MlCatalog.listDescriptors(assets))
+
+    /**
      * Lowest sample rate any `liveSystem` model can ingest, or null when the
      * catalog has none. Callers must [MlCatalog.ensureInitialized] first.
      */
     fun liveSystemMinSampleRateHz(assets: AssetManager): Int? =
-        liveSystemVariants(MlCatalog.listDescriptors(assets))
-            .minOfOrNull { it.minSampleRateHz }
-
-    /**
-     * True when a `liveSystem` model can ingest [sampleRateHz].
-     * Callers must [MlCatalog.ensureInitialized] first.
-     */
-    fun liveSystemAccepts(assets: AssetManager, sampleRateHz: Int): Boolean {
-        if (sampleRateHz <= 0) return false
-        val minHz = liveSystemMinSampleRateHz(assets) ?: return false
-        return sampleRateHz >= minHz
-    }
+        liveSystemDescriptors(assets).minOfOrNull { it.minSampleRateHz }
 
     /**
      * Longest analysed window, in seconds, among the `liveSystem` models, or

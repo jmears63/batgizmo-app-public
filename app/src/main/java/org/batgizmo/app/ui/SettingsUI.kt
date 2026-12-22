@@ -25,6 +25,7 @@ package org.batgizmo.app.ui
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.os.storage.StorageManager
 import android.os.storage.StorageVolume
 import android.provider.MediaStore
@@ -103,11 +104,75 @@ import org.batgizmo.app.ml.MlModelDescriptor
 import timber.log.Timber
 import java.util.Locale
 
+/**
+ * How long leaving the settings screen may take before a progress dialog
+ * is shown, so that the usual instant exit does not flash one.
+ */
+private const val PREPARE_DIALOG_DELAY_MS = 500L
+
+/** Once the progress dialog is shown, the least time it stays up. */
+private const val PREPARE_DIALOG_MIN_SHOWN_MS = 2000L
+
 class SettingsUI(private val model: UIModel) {
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     fun Compose(onBack: () -> Unit) {
+        val scope = rememberCoroutineScope()
+        // True from the request to leave until newly enabled classifiers are compiled.
+        var exiting by remember { mutableStateOf(false) }
+        // True when that is taking long enough to need a progress dialog.
+        var preparingClassifiers by remember { mutableStateOf(false) }
+
+        // Record which classifiers are enabled now, to find those enabled here.
+        LaunchedEffect(Unit) {
+            model.beginSettingsSession()
+        }
+
+        // Compile any newly enabled classifiers before the settings screen is hidden,
+        // so that their first use in the live display does not stutter.
+        fun exitSettings() {
+            if (exiting) return
+            exiting = true
+            scope.launch {
+                // Nothing to compile is the usual case; only show the dialog if the
+                // compile is slow.
+                var shownAtMs = 0L
+                val progressDialogJob = launch {
+                    delay(PREPARE_DIALOG_DELAY_MS)
+                    shownAtMs = SystemClock.elapsedRealtime()
+                    preparingClassifiers = true
+                }
+                model.endSettingsSession()
+                progressDialogJob.cancel()
+                if (preparingClassifiers) {
+                    // Once shown, keep it up long enough to be read rather than flash.
+                    val shownForMs = SystemClock.elapsedRealtime() - shownAtMs
+                    delay(PREPARE_DIALOG_MIN_SHOWN_MS - shownForMs)
+                }
+                preparingClassifiers = false
+                exiting = false
+                onBack()
+            }
+        }
+
+        if (preparingClassifiers) {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Preparing classifier") },
+                text = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        CircularProgressIndicator()
+                        Text("Please wait…")
+                    }
+                },
+                confirmButton = {},
+            )
+        }
+
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             topBar = {
@@ -123,7 +188,7 @@ class SettingsUI(private val model: UIModel) {
                     },
 
                     navigationIcon = {
-                        IconButton(onClick = { onBack() }) {
+                        IconButton(onClick = { exitSettings() }) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Back"
@@ -542,6 +607,10 @@ class SettingsUI(private val model: UIModel) {
                             val selected = autoTriggerMode == option.value
                             val opensEnergyDialog =
                                 option == Settings.AutoTriggerModeOptions.ENERGY
+                            // Smart needs GenericBatNet, which may have failed to compile.
+                            val optionEnabled =
+                                option != Settings.AutoTriggerModeOptions.SMART ||
+                                    Settings.isSmartAvailable()
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -549,12 +618,14 @@ class SettingsUI(private val model: UIModel) {
                                 RadioButton(
                                     selected = selected,
                                     onClick = { selectTriggerMode(option.value) },
+                                    enabled = optionEnabled,
                                 )
                                 Text(
                                     option.label,
                                     modifier = Modifier
                                         .weight(1f)
                                         .clickable(
+                                            enabled = optionEnabled,
                                             role = if (opensEnergyDialog) Role.Button
                                             else Role.RadioButton,
                                             onClickLabel = if (opensEnergyDialog)
@@ -569,8 +640,10 @@ class SettingsUI(private val model: UIModel) {
                                         .padding(vertical = 8.dp),
                                     color = if (opensEnergyDialog)
                                         MaterialTheme.colorScheme.primary
+                                    else if (optionEnabled)
+                                        MaterialTheme.colorScheme.onSurface
                                     else
-                                        MaterialTheme.colorScheme.onSurface,
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
                                     textDecoration = if (opensEnergyDialog)
                                         TextDecoration.Underline
                                     else

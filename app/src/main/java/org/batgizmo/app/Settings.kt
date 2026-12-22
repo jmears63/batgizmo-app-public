@@ -22,6 +22,7 @@
 
 package org.batgizmo.app
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -564,12 +565,25 @@ data class Settings(
             sampleRateHz >= AUTO_HET_MIN_SAMPLE_RATE_HZ
 
         /**
-         * Lowest sample rate the internal GenericBatNet model accepts, which the
-         * smart features depend on. Null until the model catalog has been read;
-         * the model sets it once at startup.
+         * Backing Compose state for [liveSystemMinSampleRateHz], so that UI
+         * showing smart features recomposes when GenericBatNet becomes (un)available.
          */
-        @Volatile
-        var liveSystemMinSampleRateHz: Int? = null
+        private val liveSystemMinSampleRateState = mutableStateOf<Int?>(null)
+
+        /**
+         * Lowest sample rate the internal GenericBatNet model accepts, which the
+         * smart features depend on. Null until the model catalog has been read,
+         * and again if GenericBatNet fails to compile; the model sets it at
+         * startup. While null, every smart feature is unavailable.
+         */
+        var liveSystemMinSampleRateHz: Int?
+            get() = liveSystemMinSampleRateState.value
+            set(value) {
+                liveSystemMinSampleRateState.value = value
+            }
+
+        /** True when GenericBatNet is usable at some sample rate, so smart features are offered. */
+        fun isSmartAvailable(): Boolean = liveSystemMinSampleRateHz != null
 
         /** True when GenericBatNet can ingest [sampleRateHz], so smart features can run. */
         fun isSmartSampleRateApplicable(sampleRateHz: Int): Boolean =

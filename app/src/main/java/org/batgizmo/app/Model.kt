@@ -61,6 +61,7 @@ import org.batgizmo.app.ml.MlCatalog
 import org.batgizmo.app.ml.MlClient
 import org.batgizmo.app.ml.MlModelDescriptor
 import org.batgizmo.app.ml.MlOverflowPolicy
+import org.batgizmo.app.ml.MlPrecompiler
 import org.batgizmo.app.ml.MlResult
 import org.batgizmo.app.ml.MlSummaryAccumulator
 import org.batgizmo.app.ml.MlSummaryMode
@@ -951,9 +952,16 @@ class UIModel(application: Application,
 
         // Smart features depend on the live-system model's minimum sample rate.
         viewModelScope.launch(Dispatchers.Default) {
+            val assets = getApplication<Application>().assets
             MlCatalog.ensureInitialized(getApplication())
-            Settings.liveSystemMinSampleRateHz =
-                MlActiveModels.liveSystemMinSampleRateHz(getApplication<Application>().assets)
+            Settings.liveSystemMinSampleRateHz = MlActiveModels.liveSystemMinSampleRateHz(assets)
+
+            // Compile GenericBatNet now, so that its first use does not stutter the display.
+            // If it cannot be compiled, smart features cannot work: make them unavailable.
+            if (!MlPrecompiler.precompileAll(assets, MlActiveModels.liveSystemDescriptors(assets))) {
+                Timber.e("GenericBatNet failed to compile; smart features are disabled")
+                Settings.liveSystemMinSampleRateHz = null
+            }
         }
 
         /**
@@ -965,8 +973,12 @@ class UIModel(application: Application,
         val flow: Flow<Preferences> = settingsDataStore.data
         // Kick off reading the settings in a coroutine, which will therefore happen in a bit:
         viewModelScope.launch(Dispatchers.IO) {
+            // The flow emits again whenever settings are stored; only the first
+            // emission, the settings saved by the last session, starts the compile.
+            var startupCompileStarted = false
             flow.collect { prefs ->
                 var persistSettings = false
+                var enabledModels = emptyList<MlModelDescriptor>()
                 mutex.withLock {
                     persistSettings = settings.copyFromPreferences(prefs)
                     if (settings.isAutoIdEnabled()) {
@@ -997,14 +1009,8 @@ class UIModel(application: Application,
                             persistSettings = true
                         }
                         // Merge disable_by_default for every enabled model, not only primary.
-                        val assets = getApplication<Application>().assets
-                        val active = try {
-                            MlActiveModels.resolve(assets, settings)
-                        } catch (e: Exception) {
-                            Timber.e(e, "Failed to resolve active Auto Id models")
-                            emptyList()
-                        }
-                        for (desc in active) {
+                        enabledModels = activeAutoIdModels()
+                        for (desc in enabledModels) {
                             val defaults = desc.labelCatalog
                                 .filter { !it.discard }
                                 .associate { it.key to it.disableByDefault }
@@ -1016,6 +1022,17 @@ class UIModel(application: Application,
                     if (colourMapHelper.apply(settings.colourMap)) {
                         pipeline?.fullRenderFromSource()
                         triggerBitblt()
+                    }
+                }
+                if (!startupCompileStarted) {
+                    startupCompileStarted = true
+                    // Compile the classifiers already enabled, so that their first use
+                    // does not stutter the display.
+                    viewModelScope.launch(Dispatchers.Default) {
+                        MlPrecompiler.precompileAll(
+                            getApplication<Application>().assets,
+                            enabledModels,
+                        )
                     }
                 }
                 if (persistSettings) {
@@ -1123,6 +1140,57 @@ class UIModel(application: Application,
     }
 
     /**
+     * The Auto Id models that the current settings would run, or none if they
+     * cannot be resolved. Blocks on the catalog: call off the main thread.
+     */
+    private fun activeAutoIdModels(): List<MlModelDescriptor> {
+        val app = getApplication<Application>()
+        return try {
+            MlCatalog.ensureInitialized(app)
+            MlActiveModels.resolve(app.assets, settings)
+        } catch (e: Exception) {
+            Timber.e(e, "Failed to resolve active Auto Id models")
+            emptyList()
+        }
+    }
+
+    /** Ids of the Auto Id models that were active when the settings screen opened. */
+    private var autoIdModelIdsAtSettingsEntry: Set<String>? = null
+
+    /**
+     * Note which Auto Id models are active as the settings screen opens, so that
+     * [endSettingsSession] can tell which the user enabled there. A repeat call,
+     * such as after a configuration change, keeps the original record.
+     */
+    suspend fun beginSettingsSession() {
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                if (autoIdModelIdsAtSettingsEntry == null) {
+                    autoIdModelIdsAtSettingsEntry = activeAutoIdModels().map { it.id }.toSet()
+                }
+            }
+        }
+    }
+
+    /**
+     * Compile the Auto Id models enabled since [beginSettingsSession], so their
+     * first use does not stutter the live display. Returns once they are
+     * compiled; the settings screen should stay up until then. A model that
+     * fails to compile is logged and left to fail when it is used.
+     */
+    suspend fun endSettingsSession() {
+        withContext(Dispatchers.Default) {
+            val newlyEnabled = mutex.withLock {
+                val before = autoIdModelIdsAtSettingsEntry
+                if (before == null) emptyList()
+                else activeAutoIdModels().filter { it.id !in before }
+            }
+            MlPrecompiler.precompileAll(getApplication<Application>().assets, newlyEnabled)
+            mutex.withLock { autoIdModelIdsAtSettingsEntry = null }
+        }
+    }
+
+    /**
      * Drop (and optionally recreate) the live Auto Id client so TFLite is
      * reopened from disk. Required after BYOM replace of the same model id,
      * and before deleting the active BYOM pack.
@@ -1168,6 +1236,11 @@ class UIModel(application: Application,
         )
         updated.mergeAutoIdSuppressionDefaults(installed.id, defaults)
         updateStoredSettings(updated)
+        // An overwrite keeps the model id but replaces the model, so it counts
+        // as newly enabled when the settings screen closes.
+        mutex.withLock {
+            autoIdModelIdsAtSettingsEntry = autoIdModelIdsAtSettingsEntry?.minus(installed.id)
+        }
         // Same-id overwrite does not flip autoIdModelChanged; always remmap.
         reloadAutoIdClient(recreate = true)
         return installed
@@ -1792,9 +1865,8 @@ class UIModel(application: Application,
     ) {
         if (viewerSmartHet != ViewerSmartHet.Playing || range.length <= 0)
             return
-        val app = getApplication<Application>()
-        MlCatalog.ensureInitialized(app)
-        if (!MlActiveModels.liveSystemAccepts(app.assets, sampleRateHz)) {
+        // False too when GenericBatNet failed to compile at startup.
+        if (!Settings.isSmartSampleRateApplicable(sampleRateHz)) {
             Timber.w(
                 "Viewer smart heterodyne: GenericBatNet will not ingest audio at $sampleRateHz Hz"
             )
