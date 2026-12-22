@@ -136,10 +136,10 @@ class MlStftParamsTest {
     }
 
     @Test
-    fun liveBatFilterNetClipIs497FramesAnd227FreqBins() {
+    fun liveGenericBatNetClipIs497FramesAnd227FreqBins() {
         val root = listOf(
-            File("src/main/assets/ml/batfilternet"),
-            File("app/src/main/assets/ml/batfilternet"),
+            File("src/main/assets/ml/genericbatnet"),
+            File("app/src/main/assets/ml/genericbatnet"),
         ).first { File(it, "family.json").isFile }
         val family = JSONObject(File(root, "family.json").readText())
         val stft = MlStftParams.fromJsonOrNull(family)!!

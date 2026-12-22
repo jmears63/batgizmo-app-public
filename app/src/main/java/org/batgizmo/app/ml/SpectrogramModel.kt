@@ -40,7 +40,7 @@ import java.util.Locale
  * presence-probability map only, already in `[0, 1]`, one value per
  * label. [chirps] turns that series into chirps via [spectrogramChirps].
  *
- * Abstract base for spectrogram TFLite models such as [BatFilterNetModel].
+ * Abstract base for spectrogram TFLite models such as [GenericBatNetModel].
  * Not thread-safe.
  */
 abstract class SpectrogramModel(
@@ -385,9 +385,9 @@ abstract class SpectrogramModel(
 }
 
 /**
- * Resolved LiteRT output indices for a BatFilterNet-style heatmap graph.
+ * Resolved LiteRT output indices for a GenericBatNet-style heatmap graph.
  *
- * Export order (after sorting like BatFilterNet `_tflite_output_key`) is
+ * Export order (after sorting like GenericBatNet `_tflite_output_key`) is
  * presence, FmaxE, pulse length, type, then optional hetref_low/high/mid
  * (or a legacy fmin/fmax pair). Semantic name fragments override when
  * present.
@@ -400,7 +400,7 @@ internal data class SpectrogramOutputIndices(
     val hetrefLowIndex: Int?,
     val hetrefHighIndex: Int?,
     val hetrefMidIndex: Int?,
-    /** `profiles` `[1, 3C, time]` temporal profiles of a BatFilterNet graph. */
+    /** `profiles` `[1, 3C, time]` temporal profiles of a GenericBatNet graph. */
     val profilesIndex: Int? = null,
 ) {
     /** Every output the model reads back; all others are left uncopied. */
@@ -412,7 +412,7 @@ internal data class SpectrogramOutputIndices(
 
 /**
  * First digit-only `_`-separated part of [name], else [fallbackIndex].
- * Matches BatFilterNet `_tflite_output_key`.
+ * Matches GenericBatNet `_tflite_output_key`.
  */
 internal fun tfliteOutputKey(name: String, fallbackIndex: Int): Int {
     for (part in name.split('_')) {
@@ -421,7 +421,7 @@ internal fun tfliteOutputKey(name: String, fallbackIndex: Int): Int {
     return fallbackIndex
 }
 
-/** Output indices sorted into BatFilterNet export order. */
+/** Output indices sorted into GenericBatNet export order. */
 internal fun sortedExportOutputOrder(names: List<String>): List<Int> =
     names.indices.sortedBy { index -> tfliteOutputKey(names[index], index) }
 
@@ -561,10 +561,10 @@ internal fun binCentreSec(binIndex: Int, nBins: Int, durationSec: Double): Doubl
     (binIndex + 0.5) / nBins * durationSec
 
 /**
- * BatFilterNet chirp-type channel order, matching the LiteRT `type_prob`
- * axis and BatFilterNet `CHIRP_TYPES`.
+ * GenericBatNet chirp-type channel order, matching the LiteRT `type_prob`
+ * axis and GenericBatNet `CHIRP_TYPES`.
  */
-internal val BAT_FILTER_NET_CHIRP_TYPES = listOf(
+internal val GENERIC_BAT_NET_CHIRP_TYPES = listOf(
     "hockeystick",
     "qcf",
     "staple",
@@ -609,7 +609,7 @@ internal fun hetrefAtBin(
             bestType = type
         }
     }
-    val typeName = BAT_FILTER_NET_CHIRP_TYPES.getOrElse(bestType) { "sigmoid" }
+    val typeName = GENERIC_BAT_NET_CHIRP_TYPES.getOrElse(bestType) { "sigmoid" }
     val series = when (hetrefFieldForType(typeName)) {
         HetrefField.Low -> hetrefLowHz
         HetrefField.High -> hetrefHighHz

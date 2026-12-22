@@ -44,7 +44,7 @@ import kotlin.math.roundToInt
 /**
  * Orchestrates auto-tuned and smart heterodyne. Both smooth an observed
  * frequency and use that as the LO. Auto observes the activity tracker;
- * smart observes BatFilterNet hetref at each presence peak. Either way the
+ * smart observes GenericBatNet hetref at each presence peak. Either way the
  * worker channel carries one request: the resulting reference in kHz.
  *
  * Live smart heterodyne applies each peak when inference returns. Viewer
@@ -74,7 +74,7 @@ class AutoHeterodyneController(
     private val activity = AutoHeterodyneActivityTracker()
     /** Last spectrogram time bucket processed by the activity tracker. */
     private var lastProcessedBucket: Int? = null
-    /** Epoch seconds of the last BatFilterNet hetref applied for smart heterodyne. */
+    /** Epoch seconds of the last GenericBatNet hetref applied for smart heterodyne. */
     private var lastHetrefEpochSec: Double? = null
     /**
      * Bumped in [resetTracker] so an in-flight peak or playhead update from the
@@ -105,7 +105,7 @@ class AutoHeterodyneController(
     /** Serializes activity/reference updates. */
     private val mutex = Mutex()
 
-    /** One BatFilterNet presence-peak hetref, at an absolute epoch time. */
+    /** One GenericBatNet presence-peak hetref, at an absolute epoch time. */
     data class HetrefPeak(val epochSec: Double, val hz: Float)
 
     fun setDisplayedRefkHz(kHz: Int) {
@@ -127,7 +127,7 @@ class AutoHeterodyneController(
 
     /**
      * Viewer smart heterodyne. [originSample] is the page-buffer index of the
-     * first sample submitted to BatFilterNet. Peak epochs are seconds after that sample.
+     * first sample submitted to GenericBatNet. Peak epochs are seconds after that sample.
      */
     suspend fun beginPlayheadGatedPeaks(originSample: Int, sampleRateHz: Int) {
         mutex.withLock {
@@ -236,7 +236,7 @@ class AutoHeterodyneController(
     }
 
     /**
-     * Smart heterodyne: set the reference from BatFilterNet presence-peak hetref
+     * Smart heterodyne: set the reference from GenericBatNet presence-peak hetref
      * values, using the same smoothing as auto heterodyne. During viewer
      * playback the peaks are held until [onViewerPlayhead].
      */

@@ -24,20 +24,20 @@ package org.batgizmo.app.ml
 
 import org.json.JSONObject
 
-/** BatFilterNet `model_defaults.PEAK_NMS_KERNEL`: temporal NMS window, in columns. */
+/** GenericBatNet `model_defaults.PEAK_NMS_KERNEL`: temporal NMS window, in columns. */
 internal const val PEAK_NMS_KERNEL = 5
 
-/** BatFilterNet `model_defaults.PEAK_MIN_CONFIDENCE`: peaks must exceed this. */
+/** GenericBatNet `model_defaults.PEAK_MIN_CONFIDENCE`: peaks must exceed this. */
 internal const val PEAK_MIN_CONFIDENCE = 0.1f
 
-/** BatFilterNet `model_defaults.PEAK_MAX_COUNT`: peaks kept, by confidence. */
+/** GenericBatNet `model_defaults.PEAK_MAX_COUNT`: peaks kept, by confidence. */
 internal const val PEAK_MAX_COUNT = 10
 
-/** BatFilterNet `model_defaults.PEAK_EDGE_MARGIN_S`: clip-edge exclusion. */
+/** GenericBatNet `model_defaults.PEAK_EDGE_MARGIN_S`: clip-edge exclusion. */
 internal const val PEAK_EDGE_MARGIN_S = 0.025
 
 /**
- * Peak-extraction settings from a BatFilterNet `model.export.json`.
+ * Peak-extraction settings from a GenericBatNet `model.export.json`.
  *
  * [windowColumns] is `peak_window_columns`, [minConfidence] is
  * `peak_min_confidence`, [maxCount] is `peak_max_count`, and [edgeMarginS]
@@ -104,12 +104,12 @@ internal fun heatmapRowFrequencyHz(
     sampleRateHz: Int,
 ): Float = (firstFrequencyBin + row).toFloat() * sampleRateHz / fftSize
 
-/** BatFilterNet `grid_times_s`: centre of time column [column], in seconds. */
+/** GenericBatNet `grid_times_s`: centre of time column [column], in seconds. */
 internal fun heatmapColumnTimeS(column: Int, hopSamples: Int, sampleRateHz: Int): Double =
     (column + 0.5) * hopSamples / sampleRateHz
 
 /**
- * BatFilterNet `grid_duration_s`: end of the clip that produced [nTime]
+ * GenericBatNet `grid_duration_s`: end of the clip that produced [nTime]
  * unpadded STFT columns.
  */
 internal fun heatmapDurationS(
@@ -126,7 +126,7 @@ internal fun heatmapDurationS(
  * confidence down, and one is kept when its span is disjoint from every peak
  * already kept. Spans that only touch at an end point do not overlap, and a
  * peak dropped for overlap does not suppress others. The result is in time
- * order. Matches BatFilterNet `suppress_time_overlaps`.
+ * order. Matches GenericBatNet `suppress_time_overlaps`.
  */
 internal fun suppressTimeOverlaps(peaks: List<ChirpPeak>): List<ChirpPeak> {
     val kept = ArrayList<ChirpPeak>()
@@ -141,7 +141,7 @@ internal fun suppressTimeOverlaps(peaks: List<ChirpPeak>): List<ChirpPeak> {
 
 /**
  * Final detections from the exported `(3C, T)` profiles, following the
- * Python postprocess in BatFilterNet NETWORK.md ("Peak extraction").
+ * Python postprocess in GenericBatNet NETWORK.md ("Peak extraction").
  *
  * [profiles] is channel-major: `C` confidence rows, then `C` frequency (kHz)
  * rows, then `C` length (s) rows, each of length [nTime]. Frequency is

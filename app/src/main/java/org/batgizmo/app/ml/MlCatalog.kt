@@ -198,8 +198,8 @@ object MlCatalog {
                 }
             MlModelKind.SPECTROGRAM_TFLITE ->
                 when (descriptor.familyId) {
-                    "batfilternet" ->
-                        BatFilterNetModel(assets, descriptor, numThreads)
+                    "genericbatnet" ->
+                        GenericBatNetModel(assets, descriptor, numThreads)
                     else ->
                         error(
                             "No SpectrogramModel subclass for family " +

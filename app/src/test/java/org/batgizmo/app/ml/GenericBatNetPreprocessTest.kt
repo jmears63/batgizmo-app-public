@@ -30,11 +30,11 @@ import kotlin.math.ln
 import kotlin.math.pow
 
 /**
- * Input preprocessing for BatFilterNet against the training code in
- * BatFilterNet/preprocessor (reference values computed with scipy and
+ * Input preprocessing for GenericBatNet against the training code in
+ * GenericBatNet/preprocessor (reference values computed with scipy and
  * `pcen.apply_pcen`).
  */
-class BatFilterNetPreprocessTest {
+class GenericBatNetPreprocessTest {
 
     // 5 frequency rows × 4 time columns, packed frame-major.
     private val blurInput = floatArrayOf(

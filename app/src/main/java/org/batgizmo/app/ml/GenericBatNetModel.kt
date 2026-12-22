@@ -30,12 +30,12 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
- * BatFilterNet (live-system heatmap) specialisation of [SpectrogramModel].
+ * GenericBatNet (live-system heatmap) specialisation of [SpectrogramModel].
  *
- * Generic spectrogram TFLite behaviour stays on the parent; BatFilterNet-
+ * Generic spectrogram TFLite behaviour stays on the parent; GenericBatNet-
  * specific behaviour belongs here. Not thread-safe.
  */
-class BatFilterNetModel(
+class GenericBatNetModel(
     assets: AssetManager,
     descriptor: MlModelDescriptor,
     numThreads: Int = DEFAULT_TFLITE_NUM_THREADS,
@@ -102,7 +102,7 @@ class BatFilterNetModel(
         durationSec: Double,
         threshold: Float,
     ): List<SpectrogramChirp> =
-        batFilterNetSpectrogramChirps(
+        genericBatNetSpectrogramChirps(
             presence, hetrefHz, pulseLengthS, durationSec, threshold,
         )
 }
@@ -313,11 +313,11 @@ private fun centreNearWindowEdge(
 }
 
 /**
- * BatFilterNet smart-heterodyne peak: strongest clear presence peak.
+ * GenericBatNet smart-heterodyne peak: strongest clear presence peak.
  * [hetrefHz] is already type-selected per bin by [SpectrogramModel.predict].
  * Kept package-visible for unit tests.
  */
-internal fun batFilterNetSpectrogramChirps(
+internal fun genericBatNetSpectrogramChirps(
     presence: FloatArray,
     hetrefHz: FloatArray,
     pulseLengthS: FloatArray,

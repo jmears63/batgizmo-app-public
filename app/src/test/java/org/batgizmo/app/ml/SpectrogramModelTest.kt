@@ -154,28 +154,28 @@ class SpectrogramModelTest {
         val silent = FloatArray(5)
         assertEquals(
             listOf(2),
-            batFilterNetSpectrogramChirps(
+            genericBatNetSpectrogramChirps(
                 floatArrayOf(0.9f, 0.1f, 0.4f, 0.1f, 0.9f),
                 fmaxe, silent, durationSec = 1.0, threshold = 0.05f,
             ).map { it.binIndex },
         )
         assertEquals(
             emptyList<Int>(),
-            batFilterNetSpectrogramChirps(
+            genericBatNetSpectrogramChirps(
                 floatArrayOf(0f, 0.4f, 0.4f, 0f, 0f),
                 fmaxe, silent, durationSec = 1.0, threshold = 0.05f,
             ).map { it.binIndex },
         )
         assertEquals(
             listOf(1),
-            batFilterNetSpectrogramChirps(
+            genericBatNetSpectrogramChirps(
                 floatArrayOf(0f, 0.05f, 0f, 0f, 0f),
                 fmaxe, silent, durationSec = 1.0, threshold = 0.05f,
             ).map { it.binIndex },
         )
         assertEquals(
             emptyList<Int>(),
-            batFilterNetSpectrogramChirps(
+            genericBatNetSpectrogramChirps(
                 floatArrayOf(0f, 0.049f, 0f, 0f, 0f),
                 fmaxe, silent, durationSec = 1.0, threshold = 0.05f,
             ).map { it.binIndex },
@@ -191,7 +191,7 @@ class SpectrogramModelTest {
         presence[5] = 0.4f
         val fmaxe = FloatArray(nBins) { 10_000f * (it + 1) }
         val pulses = FloatArray(nBins) { 0.30f }
-        val chirps = batFilterNetSpectrogramChirps(presence, fmaxe, pulses, 1.0, 0.05f)
+        val chirps = genericBatNetSpectrogramChirps(presence, fmaxe, pulses, 1.0, 0.05f)
         assertEquals(1, chirps.size)
         assertEquals(3, chirps[0].binIndex)
         assertEquals(3.5 / 9.0, chirps[0].timeSec, 0.0)
@@ -207,14 +207,14 @@ class SpectrogramModelTest {
         presence[6] = 0.5f
         val fmaxe = FloatArray(nBins) { 10_000f * (it + 1) }
         val pulses = FloatArray(nBins)
-        val chirps = batFilterNetSpectrogramChirps(presence, fmaxe, pulses, 1.0, 0.05f)
+        val chirps = genericBatNetSpectrogramChirps(presence, fmaxe, pulses, 1.0, 0.05f)
         assertEquals(listOf(4), chirps.map { it.binIndex })
         assertEquals(50_000f, chirps[0].hetrefHz, 0f)
     }
 
     @Test
     fun exportOutputOrderFollowsTrailingIndex() {
-        // Native indices shuffled; trailing _N matches BatFilterNet export order.
+        // Native indices shuffled; trailing _N matches GenericBatNet export order.
         val names = listOf(
             "output_3",
             "output_0",
@@ -245,7 +245,7 @@ class SpectrogramModelTest {
     }
 
     @Test
-    fun hetrefFieldMatchesBatFilterNetTypeRules() {
+    fun hetrefFieldMatchesGenericBatNetTypeRules() {
         assertEquals(HetrefField.Low, hetrefFieldForType("hockeystick"))
         assertEquals(HetrefField.Low, hetrefFieldForType("qcf"))
         assertEquals(HetrefField.High, hetrefFieldForType("staple"))
@@ -308,7 +308,7 @@ class SpectrogramModelTest {
             presence[peak] = 0.8f
             val pulses = FloatArray(nBins)
             pulses[peak] = pulseLength
-            return batFilterNetSpectrogramChirps(presence, fmaxe, pulses, duration, 0.05f)
+            return genericBatNetSpectrogramChirps(presence, fmaxe, pulses, duration, 0.05f)
                 .map { it.binIndex }
         }
 
@@ -330,7 +330,7 @@ class SpectrogramModelTest {
         pulses[20] = 0.10f
         assertEquals(
             listOf(20),
-            batFilterNetSpectrogramChirps(presence, fmaxe, pulses, duration, 0.05f).map { it.binIndex },
+            genericBatNetSpectrogramChirps(presence, fmaxe, pulses, duration, 0.05f).map { it.binIndex },
         )
     }
 }

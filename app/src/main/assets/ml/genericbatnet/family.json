@@ -1,6 +1,6 @@
 {
-  "id": "batfilternet",
-  "displayName": "BatFilterNet",
+  "id": "genericbatnet",
+  "displayName": "GenericBatNet",
   "kind": "spectrogram_tflite",
   "sampleRateHz": 256000,
   "windowSamples": 64000,
@@ -9,7 +9,7 @@
   "detectionThreshold": 0.1,
   "enableSuppressionsButton": false,
   "liveSystem": true,
-  "defaultVariantId": "batfilternet/heatmap",
+  "defaultVariantId": "genericbatnet/heatmap",
   "preprocess": {
     "pcen": true
   },

@@ -27,7 +27,7 @@ import org.junit.Test
 
 /**
  * Peak extraction from the exported temporal profiles, against the
- * BatFilterNet grid (hop 128, FFT 512, 256 kHz, 227 rows from bin 30,
+ * GenericBatNet grid (hop 128, FFT 512, 256 kHz, 227 rows from bin 30,
  * 497 columns).
  */
 class ChirpPeaksTest {

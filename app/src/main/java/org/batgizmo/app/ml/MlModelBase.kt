@@ -91,7 +91,7 @@ data class MlModelDescriptor(
      */
     val liveSystem: Boolean = false,
     /**
-     * When true, the STFT stage emits unnormalized |X| and BatFilterNet
+     * When true, the STFT stage emits unnormalized |X| and GenericBatNet
      * applies own PCEN. From family.json `preprocess.pcen`; omitted means
      * false.
      */
@@ -110,7 +110,7 @@ data class MlModelDescriptor(
     val gaussianSigmaTimeBins: Float = 0f,
     /**
      * Peak-extraction settings from the variant's `model.export.json`.
-     * Required for a BatFilterNet profiles graph; null for other kinds.
+     * Required for a GenericBatNet profiles graph; null for other kinds.
      */
     val peakParams: ChirpPeakParams? = null,
 ) {

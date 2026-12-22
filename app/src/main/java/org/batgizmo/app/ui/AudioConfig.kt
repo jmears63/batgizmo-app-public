@@ -221,7 +221,7 @@ class AudioConfig {
         val isTimeExpansion =
             audioPlaybackMode.intValue == Settings.AudioPlaybackModeOptions.TIME_EXPANSION.value
         // Auto and smart: same DSP as classic, but no manual reference controls.
-        // Smart's reference comes from BatFilterNet FmaxE.
+        // Smart's reference comes from GenericBatNet FmaxE.
 
         val isLandscape =
             LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
