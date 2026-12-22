@@ -1,11 +1,10 @@
 {
-  "checkpoint": "/tmp/bfn-khz-export/model.pt",
+  "checkpoint": "/home/jmears/src/GenericBatNet/built_artifacts/build-2026-12-22_090345/model.pt",
   "converter": "litert_torch",
-  "tflite": "/tmp/bfn-khz-export/model.tflite",
+  "tflite": "/home/jmears/src/GenericBatNet/built_artifacts/build-2026-12-22_090345/model.tflite",
   "network": "unet",
   "freq_head_bins": 227,
   "nyquist_hz": 128000.0,
-  "f_min_hz": 15000.0,
   "sample_rate_hz": 256000,
   "chirp_types": [
     "hockeystick",
@@ -246,7 +245,7 @@
     128000.0
   ],
   "peak_window_columns": 5,
-  "peak_min_confidence": 0.15,
+  "peak_min_confidence": 0.1,
   "peak_max_count": 10,
   "peak_edge_margin_s": 0.025,
   "input": {

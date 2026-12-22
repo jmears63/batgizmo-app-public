@@ -22,17 +22,58 @@
 
 package org.batgizmo.app.ml
 
+import org.json.JSONObject
+
 /** BatFilterNet `model_defaults.PEAK_NMS_KERNEL`: temporal NMS window, in columns. */
 internal const val PEAK_NMS_KERNEL = 5
 
 /** BatFilterNet `model_defaults.PEAK_MIN_CONFIDENCE`: peaks must exceed this. */
-internal const val PEAK_MIN_CONFIDENCE = 0.15f
+internal const val PEAK_MIN_CONFIDENCE = 0.1f
 
 /** BatFilterNet `model_defaults.PEAK_MAX_COUNT`: peaks kept, by confidence. */
 internal const val PEAK_MAX_COUNT = 10
 
 /** BatFilterNet `model_defaults.PEAK_EDGE_MARGIN_S`: clip-edge exclusion. */
 internal const val PEAK_EDGE_MARGIN_S = 0.025
+
+/**
+ * Peak-extraction settings from a BatFilterNet `model.export.json`.
+ *
+ * [windowColumns] is `peak_window_columns`, [minConfidence] is
+ * `peak_min_confidence`, [maxCount] is `peak_max_count`, and [edgeMarginS]
+ * is `peak_edge_margin_s`.
+ */
+data class ChirpPeakParams(
+    val windowColumns: Int,
+    val minConfidence: Float,
+    val maxCount: Int,
+    val edgeMarginS: Double,
+) {
+    init {
+        require(windowColumns >= 1 && windowColumns % 2 == 1) {
+            "peak_window_columns must be a positive odd integer, got $windowColumns"
+        }
+        require(minConfidence in 0f..1f) {
+            "peak_min_confidence must be in 0.0..1.0, got $minConfidence"
+        }
+        require(maxCount >= 1) {
+            "peak_max_count must be >= 1, got $maxCount"
+        }
+        require(edgeMarginS >= 0.0) {
+            "peak_edge_margin_s must be >= 0, got $edgeMarginS"
+        }
+    }
+
+    companion object {
+        /** Read the four peak fields from a parsed `model.export.json`. */
+        fun fromExportJson(json: JSONObject): ChirpPeakParams = ChirpPeakParams(
+            windowColumns = json.getInt("peak_window_columns"),
+            minConfidence = json.getDouble("peak_min_confidence").toFloat(),
+            maxCount = json.getInt("peak_max_count"),
+            edgeMarginS = json.getDouble("peak_edge_margin_s"),
+        )
+    }
+}
 
 /** Profile frequency channels are kHz; multiply by this to recover Hz. */
 internal const val PROFILE_KHZ_TO_HZ = 1000f
@@ -107,7 +148,7 @@ internal fun suppressTimeOverlaps(peaks: List<ChirpPeak>): List<ChirpPeak> {
  * converted to Hz on the returned peaks. This then:
  *
  * 1. marks a column as a peak of type `c` when its confidence equals the
- *    maximum of the [PEAK_NMS_KERNEL]-column window around it (plateau ties
+ *    maximum of the [nmsKernel]-column window around it (plateau ties
  *    all survive) and exceeds [minConfidence],
  * 2. reads frequency and length from the profiles at that column,
  * 3. drops peaks whose centre is within [edgeMarginS] of either clip end,
@@ -127,6 +168,7 @@ internal fun extractChirpPeaks(
     minConfidence: Float = PEAK_MIN_CONFIDENCE,
     maxCount: Int = PEAK_MAX_COUNT,
     edgeMarginS: Double = PEAK_EDGE_MARGIN_S,
+    nmsKernel: Int = PEAK_NMS_KERNEL,
 ): List<ChirpPeak> {
     require(nTypes > 0 && nTime >= 0) {
         "profiles need a positive type count and a non-negative time length, " +
@@ -135,7 +177,10 @@ internal fun extractChirpPeaks(
     require(profiles.size == 3 * nTypes * nTime) {
         "profiles size ${profiles.size} != 3 * $nTypes * $nTime"
     }
-    val half = PEAK_NMS_KERNEL / 2
+    require(nmsKernel >= 1 && nmsKernel % 2 == 1) {
+        "nmsKernel must be a positive odd integer, got $nmsKernel"
+    }
+    val half = nmsKernel / 2
     val candidates = ArrayList<ChirpPeak>()
     for (type in 0 until nTypes) {
         val confidenceBase = type * nTime

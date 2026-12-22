@@ -280,6 +280,10 @@ abstract class SpectrogramModel(
         require(nFrames == labelCount) {
             "$nFrames time columns != $labelCount labels (model ${descriptor.id})"
         }
+        val peakParams = requireNotNull(descriptor.peakParams) {
+            "profiles graph requires peak settings from model.export.json " +
+                "(model ${descriptor.id})"
+        }
         val found = stageTimer.time("extract-peaks") {
             extractChirpPeaks(
                 profiles = profiles.values,
@@ -288,6 +292,10 @@ abstract class SpectrogramModel(
                 hopSamples = hopSamples,
                 fftSize = fftSize,
                 sampleRateHz = sampleRateHz,
+                minConfidence = peakParams.minConfidence,
+                maxCount = peakParams.maxCount,
+                edgeMarginS = peakParams.edgeMarginS,
+                nmsKernel = peakParams.windowColumns,
             )
         }
         presence = FloatArray(labelCount)

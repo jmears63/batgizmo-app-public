@@ -49,12 +49,20 @@ class ChirpPeaksTest {
         this[(2 * nTypes + type) * nTime + column] = lengthS
     }
 
-    private fun extract(profiles: FloatArray, maxCount: Int = PEAK_MAX_COUNT) =
-        extractChirpPeaks(
-            profiles, nTypes, nTime,
-            hopSamples = 128, fftSize = 512, sampleRateHz = 256_000,
-            maxCount = maxCount,
-        )
+    private fun extract(
+        profiles: FloatArray,
+        maxCount: Int = PEAK_MAX_COUNT,
+        minConfidence: Float = PEAK_MIN_CONFIDENCE,
+        edgeMarginS: Double = PEAK_EDGE_MARGIN_S,
+        nmsKernel: Int = PEAK_NMS_KERNEL,
+    ) = extractChirpPeaks(
+        profiles, nTypes, nTime,
+        hopSamples = 128, fftSize = 512, sampleRateHz = 256_000,
+        minConfidence = minConfidence,
+        maxCount = maxCount,
+        edgeMarginS = edgeMarginS,
+        nmsKernel = nmsKernel,
+    )
 
     @Test
     fun gridMatchesTraining() {
@@ -110,6 +118,16 @@ class ChirpPeaksTest {
         profiles.put(0, 200, 0.5f)
         profiles.put(0, 202, 0.6f)
         assertEquals(listOf(202), extract(profiles).map { it.column })
+    }
+
+    @Test
+    fun nmsKernelFromMetadataSetsTheWindowWidth() {
+        val profiles = emptyProfiles()
+        // Three columns apart: inside a 7-column window, outside a 5-column one.
+        profiles.put(0, 200, 0.5f)
+        profiles.put(0, 203, 0.6f)
+        assertEquals(listOf(200, 203), extract(profiles, nmsKernel = 5).map { it.column })
+        assertEquals(listOf(203), extract(profiles, nmsKernel = 7).map { it.column })
     }
 
     @Test

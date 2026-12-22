@@ -6,7 +6,7 @@
   "windowSamples": 64000,
   "overlapFraction": 0.25,
   "minSampleRateHz": 256000,
-  "detectionThreshold": 0.15,
+  "detectionThreshold": 0.1,
   "enableSuppressionsButton": false,
   "liveSystem": true,
   "defaultVariantId": "batfilternet/heatmap",

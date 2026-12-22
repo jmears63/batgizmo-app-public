@@ -1239,6 +1239,11 @@ object MlCatalog {
         }
         // Family-level geo asset → path relative to the variant root (`…/variants/<id>/`).
         val geoFromVariant = family.geoModelRelativeToFamily?.let { "../../$it" }
+        val peakParams = if (kind == MlModelKind.SPECTROGRAM_TFLITE) {
+            readPeakParams(assets, root, classifierOrModel)
+        } else {
+            null
+        }
 
         return MlModelDescriptor(
             id = json.getString("id"),
@@ -1250,7 +1255,7 @@ object MlCatalog {
             windowSamples = family.windowSamples,
             overlapFraction = family.overlapFraction,
             minSampleRateHz = family.minSampleRateHz,
-            detectionThreshold = family.detectionThreshold,
+            detectionThreshold = peakParams?.minConfidence ?: family.detectionThreshold,
             languages = labelsTable.languages,
             labelCatalog = labelsTable.entries,
             resourcePaths = MlResourcePaths(
@@ -1269,6 +1274,25 @@ object MlCatalog {
             pcen = family.pcen,
             subtractNoiseBaseline = family.subtractNoiseBaseline,
             gaussianSigmaTimeBins = family.gaussianSigmaTimeBins,
+            peakParams = peakParams,
+        )
+    }
+
+    /**
+     * Peak settings from the sibling `model.export.json` of [modelRelative].
+     * Spectrogram variants ship that file next to the TFLite.
+     */
+    private fun readPeakParams(
+        assets: AssetManager,
+        root: ModelResourceRoot,
+        modelRelative: String,
+    ): ChirpPeakParams {
+        val exportRelative = exportJsonRelativePath(modelRelative)
+        require(utf8ResourceExists(assets, root, exportRelative)) {
+            "spectrogram_tflite requires $exportRelative next to $modelRelative"
+        }
+        return ChirpPeakParams.fromExportJson(
+            JSONObject(openUtf8Resource(assets, root, exportRelative)),
         )
     }
 

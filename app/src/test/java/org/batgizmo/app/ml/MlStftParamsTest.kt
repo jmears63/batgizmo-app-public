@@ -154,7 +154,7 @@ class MlStftParamsTest {
         // Training feeds the network PCEN only: no baseline, no blur.
         assertEquals(false, preprocess.optBoolean("subtractNoiseBaseline", false))
         assertEquals(0.0, preprocess.optDouble("gaussianSigmaTimeBins", 0.0), 0.0)
-        assertEquals(0.15, family.getDouble("detectionThreshold"), 0.0)
+        assertEquals(0.1, family.getDouble("detectionThreshold"), 0.0)
         val labels = JSONObject(
             File(root, "variants/filter/labels.json").readText()
         ).getJSONArray("labels")

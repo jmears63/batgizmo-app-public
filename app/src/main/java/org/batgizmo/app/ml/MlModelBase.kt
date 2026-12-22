@@ -108,6 +108,11 @@ data class MlModelDescriptor(
      * `preprocess.gaussianSigmaTimeBins`; omitted or 0 means no blur.
      */
     val gaussianSigmaTimeBins: Float = 0f,
+    /**
+     * Peak-extraction settings from the variant's `model.export.json`.
+     * Required for a BatFilterNet profiles graph; null for other kinds.
+     */
+    val peakParams: ChirpPeakParams? = null,
 ) {
     /** Stable label keys; computed once (BirdNET has ~6.5k classes). */
     val labelKeys: List<String> = labelCatalog.map { it.key }

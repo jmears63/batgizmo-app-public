@@ -72,6 +72,40 @@ fun openUtf8Resource(assets: AssetManager, root: ModelResourceRoot, relativePath
     }
 }
 
+/** True when [relativePath] exists under [root]. */
+fun utf8ResourceExists(
+    assets: AssetManager,
+    root: ModelResourceRoot,
+    relativePath: String,
+): Boolean {
+    return when (root) {
+        is ModelResourceRoot.Assets -> {
+            val path = resolveRelativePath(root.baseAssetDir, relativePath)
+            try {
+                assets.open(path).close()
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+        is ModelResourceRoot.Files -> {
+            val file = File(root.baseDir, relativePath).canonicalFile
+            file.path.startsWith(root.baseDir.canonicalFile.path) && file.isFile
+        }
+    }
+}
+
+/**
+ * Sibling export metadata for a TFLite file: `model.tflite` → `model.export.json`.
+ */
+fun exportJsonRelativePath(modelRelative: String): String {
+    val slash = modelRelative.lastIndexOf('/')
+    val dir = if (slash >= 0) modelRelative.substring(0, slash + 1) else ""
+    val name = if (slash >= 0) modelRelative.substring(slash + 1) else modelRelative
+    val stem = if (name.endsWith(".tflite")) name.removeSuffix(".tflite") else name
+    return dir + stem + ".export.json"
+}
+
 fun loadMappedModelBuffer(
     assets: AssetManager,
     root: ModelResourceRoot,
