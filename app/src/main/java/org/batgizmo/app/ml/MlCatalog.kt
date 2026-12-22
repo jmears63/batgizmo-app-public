@@ -1297,9 +1297,16 @@ object MlCatalog {
         require(utf8ResourceExists(assets, root, exportRelative)) {
             "spectrogram_tflite requires $exportRelative next to $modelRelative"
         }
-        return ChirpPeakParams.fromExportJson(
+        val fromJson = ChirpPeakParams.fromExportJson(
             JSONObject(openUtf8Resource(assets, root, exportRelative)),
         )
+        val override = peakMinConfidenceOverride ?: return fromJson
+        // Debug level: bundled descriptors are rebuilt on every catalog listing.
+        Timber.d(
+            "MlCatalog: peak_min_confidence ${fromJson.minConfidence} from " +
+                "$exportRelative overridden by $override"
+        )
+        return fromJson.copy(minConfidence = override)
     }
 
     private fun parseKind(raw: String): MlModelKind =

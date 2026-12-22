@@ -37,6 +37,17 @@ internal const val PEAK_MAX_COUNT = 10
 internal const val PEAK_EDGE_MARGIN_S = 0.025
 
 /**
+ * When non-null, replaces `peak_min_confidence` from every spectrogram model's
+ * `model.export.json`, for tuning without editing the JSON. It must be in
+ * `0.0..1.0`. It is read when the catalog builds a model's descriptor, which
+ * for bundled models happens on each catalog listing, so set it before the
+ * model is next opened. The descriptor's detection threshold follows it too.
+ * Set it to null to use the JSON value.
+ */
+@Volatile
+var peakMinConfidenceOverride: Float? = 0.15f
+
+/**
  * Peak-extraction settings from a GenericBatNet `model.export.json`.
  *
  * [windowColumns] is `peak_window_columns`, [minConfidence] is
