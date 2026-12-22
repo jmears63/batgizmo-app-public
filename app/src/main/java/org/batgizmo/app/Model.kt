@@ -412,12 +412,14 @@ class UIModel(application: Application,
             }
 
             // Start up the file writer ready to write data to file:
+            smartTriggerArmed = false
             fileWriter = FileWriter(
                 viewModelScope, getApplication(),
                 this, locationFlow, result, result.sampleRate,
                 { isWriting: Boolean ->
                     mutableCurrentlyWritingFlow.value = isWriting
                 },
+                ::onArmedTriggerTypeChanged,
                 onFileWriterError
             )
             fileWriter?.run()
@@ -638,6 +640,20 @@ class UIModel(application: Application,
 
     @Volatile
     private var viewerSmartHet = ViewerSmartHet.Off
+
+    /**
+     * True while live triggered recording is armed with the smart trigger, which
+     * needs GenericBatNet. Independent of smart heterodyne, which uses the same
+     * model for a different purpose. Set from [FileWriter] as the trigger is
+     * armed and disarmed.
+     */
+    @Volatile
+    private var smartTriggerArmed = false
+
+    /** Lowest sample rate the internal GenericBatNet model accepts; null until known. */
+    private val mutableLiveSystemMinSampleRateHzFlow = MutableStateFlow<Int?>(null)
+    val liveSystemMinSampleRateHzFlow: StateFlow<Int?> =
+        mutableLiveSystemMinSampleRateHzFlow.asStateFlow()
 
     private val audioProgressChannel = Channel<Int>(Channel.CONFLATED)
     val audioProgressFlow = audioProgressChannel.receiveAsFlow()
@@ -936,6 +952,13 @@ class UIModel(application: Application,
         startupPrompts.start()
 
         mlSummaryAccumulator.start(viewModelScope)
+
+        // Smart trigger availability depends on the live-system model's sample rate.
+        viewModelScope.launch(Dispatchers.Default) {
+            MlCatalog.ensureInitialized(getApplication())
+            mutableLiveSystemMinSampleRateHzFlow.value =
+                MlActiveModels.liveSystemMinSampleRateHz(getApplication<Application>().assets)
+        }
 
         /**
          * Get the preference values from storage asynchronously. When the values arrive, they
@@ -1904,7 +1927,7 @@ class UIModel(application: Application,
                 liveMlAccepting = false
                 flushMlClientFinal()
                 (pipeline as? LiveUSBPipeline)?.let { live ->
-                    if (settings.isSmartHeterodyneSelected()) {
+                    if (settings.isSmartHeterodyneSelected() || smartTriggerArmed) {
                         ensureMlClient(live.sampleRateHz(), forceReset = true)
                     }
                 }
@@ -2136,22 +2159,45 @@ class UIModel(application: Application,
     }
 
     /**
-     * Smart heterodyne is selected and playback that needs GenericBatNet is running:
-     * the live monitor is outputting, or viewer smart-het playback has started.
+     * GenericBatNet is needed by either of two independent features:
+     * smart heterodyne, when its playback is running (the live monitor is
+     * outputting, or viewer smart-het playback has started); or the smart
+     * trigger, while live triggered recording is armed with it.
      */
-    private fun shouldIncludeLiveSystemModels(): Boolean =
-        settings.isSmartHeterodyneSelected() &&
+    private fun shouldIncludeLiveSystemModels(): Boolean {
+        val smartHeterodyne = settings.isSmartHeterodyneSelected() &&
             (viewerSmartHet != ViewerSmartHet.Off ||
                 (audioOutputActive && liveMlAccepting))
+        val smartTrigger = smartTriggerArmed && liveMlAccepting
+        return smartHeterodyne || smartTrigger
+    }
 
     /**
-     * Smart heterodyne follows the most confident GenericBatNet chirp in each
-     * analysed window. The labels are bins, so they stay out of the species
-     * summary and recording metadata.
+     * Called by [FileWriter] when the armed auto trigger type changes. Loads or
+     * drops GenericBatNet as the smart trigger is armed or disarmed.
+     */
+    private fun onArmedTriggerTypeChanged(type: FileWriter.TriggerType) {
+        val armed = type == FileWriter.TriggerType.AUTO_SMART
+        if (armed == smartTriggerArmed)
+            return
+        smartTriggerArmed = armed
+        val live = pipeline as? LiveUSBPipeline ?: return
+        viewModelScope.launch(Dispatchers.Default) {
+            // Keep the Auto Id overlay: only the set of models changes.
+            ensureMlClient(live.sampleRateHz(), forceReset = true, clearSummary = false)
+        }
+    }
+
+    /**
+     * Route GenericBatNet results to the features that use them. The labels are
+     * bins, so they stay out of the species summary and recording metadata.
+     * - Smart heterodyne follows the most confident chirp in each analysed window.
+     * - Smart trigger starts recording at the first chirp in each analysed window.
      */
     private fun forwardLiveSystemPeaks(result: MlResult) {
-        val peak = strongestHetrefPeak(result) ?: return
-        autoHeterodyne.onHetrefPeaks(listOf(peak))
+        strongestHetrefPeak(result)?.let { autoHeterodyne.onHetrefPeaks(listOf(it)) }
+        if (smartTriggerArmed)
+            firstChirpEpochSec(result)?.let { fileWriter?.triggerSmart(it) }
     }
 
     /**

@@ -42,6 +42,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.batgizmo.app.ml.MlActiveModels
 import org.batgizmo.app.ml.MlCatalog
 import org.batgizmo.app.ml.MlDetection
 import org.batgizmo.app.pipeline.LiveConnectResult
@@ -72,6 +73,8 @@ class FileWriter(
     private val liveConnectResult: LiveConnectResult,
     private val sampleRate: Int,
     private val signalCurrentlyWriting: (Boolean) -> Unit,
+    /** Called with the armed auto trigger type, or [TriggerType.OFF] when none is armed. */
+    private val signalArmedTriggerType: (TriggerType) -> Unit,
     private val onError: (String) -> Unit
 ) {
 
@@ -211,6 +214,8 @@ class FileWriter(
             /** Scientific name of the top detection that opened this trigger; empty if unknown. */
             val scientificName: String = "",
         ) : TriggerEvent()
+        /** A GenericBatNet chirp; [startEpochSec] is the first chirp in its window. */
+        data class Smart(val startEpochSec: Double) : TriggerEvent()
     }
 
     private enum class State(val value: Int) {
@@ -348,29 +353,58 @@ class FileWriter(
         return if (cached != null && cached.modelId == modelId) cached else null
     }
 
+    @Volatile
+    private var liveSystemWindowSec: Float? = null
+
     /**
-     * Exclusive end time for a classifier sequence. Post-trigger is at least the
-     * ceiled duration after the analysed window start, and also after the write
-     * cursor: inference often finishes after window-relative post has already
-     * elapsed, and without a live tail the file is dumped from the ring in a
-     * few milliseconds (red recording frame flashes then drops).
+     * Analysed window length of the internal GenericBatNet model, which smart
+     * triggers come from. May resolve [MlCatalog]; call only when [mutex] is
+     * not held.
      */
-    private fun classifierSequenceEndEpochSec(
-        windowStartEpochSec: Double,
-        cursorEpochSec: Double = writeCursorEpochSec,
-    ): Double {
-        val windowRelativeEnd = windowStartEpochSec + classifierPostTriggerSec
-        val livePostEnd = cursorEpochSec + classifierPostTriggerSec
-        return maxOf(windowRelativeEnd, livePostEnd)
+    private fun liveSystemWindowDurationSec(): Float {
+        liveSystemWindowSec?.let { return it }
+        val resolved = try {
+            MlCatalog.ensureInitialized(context)
+            MlActiveModels.liveSystemWindowDurationSec(context.assets)
+        } catch (e: Exception) {
+            Timber.w(e, "Could not resolve live-system window length")
+            null
+        } ?: Settings.CLASSIFIER_WINDOW_FALLBACK_SEC
+        liveSystemWindowSec = resolved
+        return resolved
     }
+
+    /** Post-trigger time of the sequence being written, in seconds. */
+    private fun sequencePostTriggerSec(): Double =
+        if (activeSequenceTriggerType == TriggerType.AUTO_CLASSIFIER)
+            classifierPostTriggerSec.toDouble()
+        else
+            postTriggerEntries.toDouble() / sampleRate
+
+    /**
+     * Exclusive end time for a sequence whose trigger came from inference over
+     * audio starting at [originEpochSec] (a classifier window start, or a smart
+     * trigger's first chirp). Post-trigger runs from the later of that origin
+     * and the write cursor: inference often finishes after the origin-relative
+     * post has already elapsed, and without a live tail the file is dumped from
+     * the ring in a few milliseconds (red recording frame flashes then drops).
+     * With the cursor as the later time this matches the energy trigger.
+     */
+    private fun inferredSequenceEndEpochSec(
+        originEpochSec: Double,
+        cursorEpochSec: Double = writeCursorEpochSec,
+    ): Double = maxOf(originEpochSec, cursorEpochSec) + sequencePostTriggerSec()
 
     private fun requiredBufferTimeMs(): Int {
         val pre = maxOf(model.settings.preTriggerTimeMs, 0)
-        if (!model.settings.isClassifierAutoTrigger())
-            return pre + bufferPaddingTimeMs
-        val windowMs = ((classifierWindowDurationSec()
-            ?: Settings.CLASSIFIER_WINDOW_FALLBACK_SEC) * 1000f).roundToInt()
-        return pre + windowMs + classifierInferSlackMs
+        // Inference-based triggers back-date the recording to the analysed window.
+        val windowSec = when {
+            model.settings.isClassifierAutoTrigger() ->
+                classifierWindowDurationSec() ?: Settings.CLASSIFIER_WINDOW_FALLBACK_SEC
+            model.settings.isSmartAutoTrigger() -> liveSystemWindowDurationSec()
+            else -> return pre + bufferPaddingTimeMs
+        }
+        return pre + (windowSec * 1000f).roundToInt() + classifierInferSlackMs
     }
 
     /**
@@ -706,6 +740,16 @@ class FileWriter(
     }
 
     /**
+     * Call this method to trigger or retrigger smart-auto. [startEpochSec] is
+     * the first chirp in the analysed window. It sets where a new recording
+     * starts; a retrigger only extends an open sequence.
+     */
+    fun triggerSmart(startEpochSec: Double) {
+        Timber.d("triggerSmart() called start=$startEpochSec")
+        triggerEventChannel.trySend(TriggerEvent.Smart(startEpochSec))
+    }
+
+    /**
      * Call this method to trigger or retrigger classifier-auto at [windowStartEpochSec].
      * [scientificName] is used only when opening a new recording (highest-scoring
      * detection from that window); retriggers that extend an open sequence ignore it.
@@ -902,6 +946,12 @@ class FileWriter(
                 if (finalState != initialState) {
                     Timber.d("State change from $initialState to $finalState")
                 }
+                signalArmedTriggerType(
+                    if (finalState == State.AUTO_TRIGGER_STATE)
+                        config.triggerType
+                    else
+                        TriggerType.OFF
+                )
             }
         } catch (e: CancellationException) {
             // The job was cancelled.
@@ -990,6 +1040,16 @@ class FileWriter(
                     ) {
                         windowStart = event.windowStartEpochSec
                         scientificName = event.scientificName
+                    } else if (
+                        armedType == TriggerType.AUTO_SMART &&
+                        event is TriggerEvent.Smart
+                    ) {
+                        // A chirp inside the sequence just written (e.g. in the
+                        // overlap of two windows) must not open a second file.
+                        val previousEnd = mutex.withLock { sequenceEndEpochSec }
+                        if (event.startEpochSec < previousEnd) continue
+                        windowStart = event.startEpochSec
+                        scientificName = ""
                     } else {
                         continue
                     }
@@ -1039,7 +1099,7 @@ class FileWriter(
     private suspend fun writeFileSequence(scope: CoroutineScope,
                                           isTriggered: Boolean,
                                           triggerType: TriggerType,
-                                          classifierWindowStartEpochSec: Double? = null,
+                                          originEpochSec: Double? = null,
                                           scientificName: String = "",
                                           ) {
         Timber.i("writeFileSequence called triggerType=$triggerType")
@@ -1064,7 +1124,7 @@ class FileWriter(
                     ""
             sequenceTriggerWindowStartEpochSec =
                 if (triggerType == TriggerType.AUTO_CLASSIFIER)
-                    classifierWindowStartEpochSec
+                    originEpochSec
                 else
                     null
             // Collect Auto Id hits for Species Auto ID on every recording type.
@@ -1080,7 +1140,7 @@ class FileWriter(
                 if (triggerType == TriggerType.AUTO_CLASSIFIER) {
                     // If a concurrent note raced the trigger window out of pending
                     // before adopt, still keep the primary species for GUANO.
-                    val triggerStart = classifierWindowStartEpochSec
+                    val triggerStart = originEpochSec
                     val key = scientificName.trim()
                     if (triggerStart != null && key.isNotEmpty() &&
                         classifierSpeciesHits.none {
@@ -1156,7 +1216,7 @@ class FileWriter(
                     // Open the temp file to write to. The first time around we reset
                     // the read index to current - pretrigger, as the starting
                     // point to write to file from.
-                    startFile(resetIndexes, isTriggered, classifierWindowStartEpochSec)
+                    startFile(resetIndexes, isTriggered, originEpochSec)
                 }
                 resetIndexes = false
 
@@ -1187,10 +1247,10 @@ class FileWriter(
         }
         finally {
             if (triggerType == TriggerType.AUTO_CLASSIFIER &&
-                classifierWindowStartEpochSec != null
+                originEpochSec != null
             ) {
                 val windowSec = classifierWindowDurationSecOrFallback().toDouble()
-                val windowEndEpochSec = classifierWindowStartEpochSec + windowSec
+                val windowEndEpochSec = originEpochSec + windowSec
                 val written = entriesActuallyWrittenToFileSequence
                 val writtenEndEpochSec = if (sampleRate > 0)
                     sequenceStartEpochSec + written.toDouble() / sampleRate
@@ -1199,7 +1259,7 @@ class FileWriter(
                 Timber.i(
                     "CLF_REC_DBG classifier window %s → %s; " +
                         "written file data %s → %s (%d samples)",
-                    wallClock(classifierWindowStartEpochSec),
+                    wallClock(originEpochSec),
                     wallClock(windowEndEpochSec),
                     wallClock(sequenceStartEpochSec),
                     wallClock(writtenEndEpochSec),
@@ -1221,7 +1281,7 @@ class FileWriter(
     private suspend fun startFile(
         resetIndexes: Boolean,
         isTriggered: Boolean,
-        classifierWindowStartEpochSec: Double? = null,
+        originEpochSec: Double? = null,
     ): FileOutputStream {
 
         getSettingsSnapshot()
@@ -1256,13 +1316,13 @@ class FileWriter(
             // with each other:
             val nowIndex = nextWriteIndex
 
-            if (isTriggered && classifierWindowStartEpochSec != null) {
+            if (isTriggered && originEpochSec != null) {
                 val cursorEpochSec = if (writeCursorEpochSec > 0.0)
                     writeCursorEpochSec
                 else
                     System.currentTimeMillis() / 1000.0
                 val samplesAfterWindowStart = round(
-                    (cursorEpochSec - classifierWindowStartEpochSec) * sampleRate
+                    (cursorEpochSec - originEpochSec) * sampleRate
                 ).toInt().coerceAtLeast(0)
                 val originRequested = samplesAfterWindowStart
                 // Keep pre-trigger even if the window start is only partly in the ring.
@@ -1295,11 +1355,11 @@ class FileWriter(
                 preTriggerEntriesToBeWrittenToFile = preLookback
                 sequenceStartEpochSec =
                     cursorEpochSec - startLookback.toDouble() / sampleRate
-                // End is max(windowStart, writeCursor) + ceiled post, so a late
-                // inference still records a live tail (and the red frame lasts).
+                // End is max(origin, writeCursor) + post, so a late inference
+                // still records a live tail (and the red frame lasts).
                 sequenceEndEpochSec =
-                    classifierSequenceEndEpochSec(
-                        classifierWindowStartEpochSec,
+                    inferredSequenceEndEpochSec(
+                        originEpochSec,
                         cursorEpochSec,
                     )
                 val planned = round(
@@ -1307,17 +1367,26 @@ class FileWriter(
                 ).toInt()
                 entriesToWriteToFileSequence = maxOf(planned, startLookback)
 
-                // Classifier window vs planned recording span (filter: CLF_REC_DBG).
-                val windowSec = classifierWindowDurationSecOrFallback().toDouble()
-                val windowEndEpochSec = classifierWindowStartEpochSec + windowSec
-                Timber.i(
-                    "CLF_REC_DBG classifier window %s → %s; " +
-                        "planned file data %s → %s",
-                    wallClock(classifierWindowStartEpochSec),
-                    wallClock(windowEndEpochSec),
-                    wallClock(sequenceStartEpochSec),
-                    wallClock(sequenceEndEpochSec),
-                )
+                if (activeSequenceTriggerType == TriggerType.AUTO_CLASSIFIER) {
+                    // Classifier window vs planned recording span (filter: CLF_REC_DBG).
+                    val windowSec = classifierWindowDurationSecOrFallback().toDouble()
+                    val windowEndEpochSec = originEpochSec + windowSec
+                    Timber.i(
+                        "CLF_REC_DBG classifier window %s → %s; " +
+                            "planned file data %s → %s",
+                        wallClock(originEpochSec),
+                        wallClock(windowEndEpochSec),
+                        wallClock(sequenceStartEpochSec),
+                        wallClock(sequenceEndEpochSec),
+                    )
+                } else {
+                    Timber.i(
+                        "Smart trigger first chirp %s; planned file data %s → %s",
+                        wallClock(originEpochSec),
+                        wallClock(sequenceStartEpochSec),
+                        wallClock(sequenceEndEpochSec),
+                    )
+                }
             } else {
                 /*
                  * Figure out where to start writing to file from in the buffer. That can be in past if pretrigger
@@ -1460,11 +1529,17 @@ class FileWriter(
                     val result = triggerEventChannel.tryReceive()
                     if (result.isSuccess) {
                         val event = result.getOrNull()
-                        when {
+                        // Inference-based retriggers extend the planned end time.
+                        val inferredOriginEpochSec = when {
                             activeSequenceTriggerType == TriggerType.AUTO_CLASSIFIER &&
-                                event is TriggerEvent.Classifier -> {
-                                val newEnd =
-                                    classifierSequenceEndEpochSec(event.windowStartEpochSec)
+                                event is TriggerEvent.Classifier -> event.windowStartEpochSec
+                            activeSequenceTriggerType == TriggerType.AUTO_SMART &&
+                                event is TriggerEvent.Smart -> event.startEpochSec
+                            else -> null
+                        }
+                        when {
+                            inferredOriginEpochSec != null -> {
+                                val newEnd = inferredSequenceEndEpochSec(inferredOriginEpochSec)
                                 if (newEnd > sequenceEndEpochSec) {
                                     sequenceEndEpochSec = newEnd
                                     val newCount = round(
@@ -1472,7 +1547,8 @@ class FileWriter(
                                     ).toInt()
                                     entriesToWriteToFileSequence = maxOf(it, newCount)
                                     Timber.d(
-                                        "Handling classifier retrigger: entriesToWriteToFileSequence " +
+                                        "Handling $activeSequenceTriggerType retrigger: " +
+                                            "entriesToWriteToFileSequence " +
                                             "updated from $it to $entriesToWriteToFileSequence"
                                     )
                                 }

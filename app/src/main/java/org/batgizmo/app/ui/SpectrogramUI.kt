@@ -151,19 +151,32 @@ class SpectrogramUI(
     val localAutoId = compositionLocalOf<Boolean> { false }
 
     /**
-     * If classifier-auto is armed but Auto Id is off, uncheck the button and
-     * stop the writer. Returns true when it disarmed.
+     * True when the detector behind auto trigger [mode] can run: the classifier
+     * trigger needs Auto Id on, and the smart trigger needs GenericBatNet, which
+     * only accepts sample rates from [liveSystemMinSampleRateHz].
      */
-    private fun disarmTriggeredRecordingIfClassifierNotReady(
-        classifierTrigger: Boolean,
+    private fun triggerDetectorReady(
+        mode: Int,
         autoIdEnabled: Boolean,
-    ): Boolean {
-        if (!classifierTrigger ||
-            !buttonState.triggeredRecordingChecked.value ||
-            autoIdEnabled
-        ) {
+        sampleRateHz: Int?,
+        liveSystemMinSampleRateHz: Int?,
+    ): Boolean = when (mode) {
+        Settings.AutoTriggerModeOptions.CLASSIFIER.value -> autoIdEnabled
+        Settings.AutoTriggerModeOptions.SMART.value ->
+            sampleRateHz != null &&
+                liveSystemMinSampleRateHz != null &&
+                sampleRateHz >= liveSystemMinSampleRateHz
+        else -> true
+    }
+
+    /**
+     * If triggered recording is armed but its detector is not ready (see
+     * [triggerDetectorReady]), uncheck the button and stop the writer.
+     * Returns true when it disarmed.
+     */
+    private fun disarmTriggeredRecordingIfNotReady(detectorReady: Boolean): Boolean {
+        if (detectorReady || !buttonState.triggeredRecordingChecked.value)
             return false
-        }
         buttonState.triggeredRecordingChecked.value = false
         model.fileWriter?.configureTrigger(
             FileWriter.TriggerConfig(triggerType = TriggerType.OFF)
@@ -1548,10 +1561,15 @@ class SpectrogramUI(
         val manualRecordingChecked by buttonState.manualRecordingChecked
         val triggeredRecordingChecked by buttonState.triggeredRecordingChecked
         val autoTriggerMode by uiState.autoTriggerMode
-        val classifierTrigger =
-            autoTriggerMode == Settings.AutoTriggerModeOptions.CLASSIFIER.value
+        val liveSystemMinSampleRateHz by model.liveSystemMinSampleRateHzFlow
+            .collectAsStateWithLifecycle()
         // model.settings is not Compose state; localAutoId updates when Settings closes.
-        val classifierReady = localAutoId.current
+        val detectorReady = triggerDetectorReady(
+            autoTriggerMode,
+            localAutoId.current,
+            uiState.samplingRateHz.value,
+            liveSystemMinSampleRateHz,
+        )
         val liveRecordingAvailable =
             appMode.intValue == AppMode.LIVE.value &&
                 liveMode.intValue == LiveMode.STREAMING.value
@@ -1561,13 +1579,10 @@ class SpectrogramUI(
         val triggeredRecordingButtonEnabled =
             liveRecordingAvailable &&
                 (!manualRecordingChecked || triggeredRecordingChecked) &&
-                (!classifierTrigger || classifierReady || triggeredRecordingChecked)
+                (detectorReady || triggeredRecordingChecked)
 
-        LaunchedEffect(classifierTrigger, classifierReady, triggeredRecordingChecked) {
-            disarmTriggeredRecordingIfClassifierNotReady(
-                classifierTrigger,
-                classifierReady,
-            )
+        LaunchedEffect(detectorReady, triggeredRecordingChecked) {
+            disarmTriggeredRecordingIfNotReady(detectorReady)
         }
         val isViewer = appMode.intValue == AppMode.VIEWER.value
         val audioChecked by buttonState.audioChecked
@@ -1838,11 +1853,17 @@ class SpectrogramUI(
         uiState.autoTriggerMode.intValue = newSettings.autoTriggerMode
 
         if (buttonState.triggeredRecordingChecked.value) {
-            val classifier = newSettings.isClassifierAutoTrigger()
             val autoIdEnabled = newSettings.isAutoIdEnabled()
-            if (!disarmTriggeredRecordingIfClassifierNotReady(classifier, autoIdEnabled)) {
+            val detectorReady = triggerDetectorReady(
+                newSettings.autoTriggerMode,
+                autoIdEnabled,
+                uiState.samplingRateHz.value,
+                model.liveSystemMinSampleRateHzFlow.value,
+            )
+            if (!disarmTriggeredRecordingIfNotReady(detectorReady)) {
                 val triggerModeChanged = previousSettings == null ||
-                    previousSettings.isClassifierAutoTrigger() != classifier
+                    FileWriter.autoTriggerType(previousSettings) !=
+                        FileWriter.autoTriggerType(newSettings)
                 val autoIdChanged = previousSettings == null ||
                     previousSettings.isAutoIdEnabled() != autoIdEnabled
                 if (triggerModeChanged || autoIdChanged) {

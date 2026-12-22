@@ -42,14 +42,31 @@ object MlActiveModels {
     fun companionModelIds(): List<String> = emptyList()
 
     /**
+     * Lowest sample rate any `liveSystem` model can ingest, or null when the
+     * catalog has none. Callers must [MlCatalog.ensureInitialized] first.
+     */
+    fun liveSystemMinSampleRateHz(assets: AssetManager): Int? =
+        liveSystemVariants(MlCatalog.listDescriptors(assets))
+            .minOfOrNull { it.minSampleRateHz }
+
+    /**
      * True when a `liveSystem` model can ingest [sampleRateHz].
      * Callers must [MlCatalog.ensureInitialized] first.
      */
     fun liveSystemAccepts(assets: AssetManager, sampleRateHz: Int): Boolean {
         if (sampleRateHz <= 0) return false
-        return liveSystemVariants(MlCatalog.listDescriptors(assets))
-            .any { sampleRateHz >= it.minSampleRateHz }
+        val minHz = liveSystemMinSampleRateHz(assets) ?: return false
+        return sampleRateHz >= minHz
     }
+
+    /**
+     * Longest analysed window, in seconds, among the `liveSystem` models, or
+     * null when the catalog has none. Callers must [MlCatalog.ensureInitialized] first.
+     */
+    fun liveSystemWindowDurationSec(assets: AssetManager): Float? =
+        liveSystemVariants(MlCatalog.listDescriptors(assets))
+            .mapNotNull { Settings.classifierWindowDurationSec(it.windowSamples, it.sampleRateHz) }
+            .maxOrNull()
 
     /**
      * User-selected descriptors when Auto Id is on, then `liveSystem` models
