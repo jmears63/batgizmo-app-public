@@ -620,8 +620,14 @@ class SettingsUI(private val model: UIModel) {
                                     onClick = { selectTriggerMode(option.value) },
                                     enabled = optionEnabled,
                                 )
+                                val minKhz = Settings.smartMinSampleRateKhz()
                                 Text(
-                                    option.label,
+                                    if (option == Settings.AutoTriggerModeOptions.SMART &&
+                                        minKhz != null
+                                    )
+                                        "${option.label} (requires sampling rate >= $minKhz kHz)"
+                                    else
+                                        option.label,
                                     modifier = Modifier
                                         .weight(1f)
                                         .clickable(

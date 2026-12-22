@@ -582,6 +582,9 @@ data class Settings(
                 liveSystemMinSampleRateState.value = value
             }
 
+        /** [liveSystemMinSampleRateHz] in kHz, for display; null while smart is unavailable. */
+        fun smartMinSampleRateKhz(): Int? = liveSystemMinSampleRateHz?.let { it / 1000 }
+
         /** True when GenericBatNet is usable at some sample rate, so smart features are offered. */
         fun isSmartAvailable(): Boolean = liveSystemMinSampleRateHz != null
 

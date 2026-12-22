@@ -167,6 +167,24 @@ class SpectrogramUI(
     }
 
     /**
+     * True when auto trigger [mode] is the smart trigger and it cannot run at
+     * [sampleRateHz] (or at all). The trigger button stays enabled then, and
+     * pressing it explains the problem instead of arming.
+     */
+    private fun smartTriggerUnavailable(mode: Int, sampleRateHz: Int?): Boolean =
+        mode == Settings.AutoTriggerModeOptions.SMART.value &&
+            sampleRateHz != null && !Settings.isSmartSampleRateApplicable(sampleRateHz)
+
+    /** Why the smart trigger cannot be armed, and what to do about it. */
+    private fun smartTriggerUnavailableMessage(): String {
+        val problem = Settings.smartMinSampleRateKhz()
+            ?.let { "The sampling rate is too low for the smart trigger (minimum $it kHz)." }
+            // GenericBatNet failed to compile at startup.
+            ?: "The smart trigger is unavailable because its model could not be loaded."
+        return "$problem Select a different trigger method in Settings/Recording."
+    }
+
+    /**
      * If triggered recording is armed but its detector is not ready (see
      * [triggerDetectorReady]), uncheck the button and stop the writer.
      * Returns true when it disarmed.
@@ -1564,6 +1582,10 @@ class SpectrogramUI(
             localAutoId.current,
             uiState.samplingRateHz.value,
         )
+        val smartTriggerUnavailable =
+            smartTriggerUnavailable(autoTriggerMode, uiState.samplingRateHz.value)
+        // Set to the text of the error modal to show, when pressing the button cannot arm.
+        var triggerErrorText by remember { mutableStateOf<String?>(null) }
         val liveRecordingAvailable =
             appMode.intValue == AppMode.LIVE.value &&
                 liveMode.intValue == LiveMode.STREAMING.value
@@ -1573,7 +1595,11 @@ class SpectrogramUI(
         val triggeredRecordingButtonEnabled =
             liveRecordingAvailable &&
                 (!manualRecordingChecked || triggeredRecordingChecked) &&
-                (detectorReady || triggeredRecordingChecked)
+                (detectorReady || triggeredRecordingChecked || smartTriggerUnavailable)
+
+        triggerErrorText?.let { text ->
+            ErrorDialog(onDismiss = { triggerErrorText = null }, errorText = text)
+        }
 
         LaunchedEffect(detectorReady, triggeredRecordingChecked) {
             disarmTriggeredRecordingIfNotReady(detectorReady)
@@ -1678,7 +1704,11 @@ class SpectrogramUI(
                 onSelectionChanged = { checked: Boolean ->
                     // Start or stop triggered recording:
                     when (checked) {
-                        true -> {
+                        true -> if (smartTriggerUnavailable) {
+                            // Don't arm: undo the press and say why.
+                            buttonState.triggeredRecordingChecked.value = false
+                            triggerErrorText = smartTriggerUnavailableMessage()
+                        } else {
                             // Mutually exclusive trigger modes:
                             buttonState.manualRecordingChecked.value = false
                             model.fileWriter?.configureTrigger(
