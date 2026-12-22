@@ -356,23 +356,20 @@ data class Settings(
             AudioPlaybackModeOptions.SINGLE_HETERODYNE.value
 
     /** Clamp a stored playback mode to what [sampleRateHz] can support. */
-    fun coerceAudioPlaybackModeForSampleRate(mode: Int, sampleRateHz: Int): Int {
-        if (mode == AudioPlaybackModeOptions.AUTO_TUNED_HETERODYNE.value &&
-            !isAutoHeterodyneSampleRateApplicable(sampleRateHz)
-        ) {
-            return AudioPlaybackModeOptions.SINGLE_HETERODYNE.value
-        }
-        return mode
-    }
+    fun coerceAudioPlaybackModeForSampleRate(mode: Int, sampleRateHz: Int): Int =
+        if (isPlaybackModeSampleRateSupported(mode, sampleRateHz))
+            mode
+        else
+            defaultAudioPlaybackModeForSampleRate(sampleRateHz)
 
     /**
-     * True when the user previously confirmed auto heterodyne but [sampleRateHz] is now too low.
+     * True when the user previously confirmed auto or smart heterodyne but
+     * [sampleRateHz] is now too low for it.
      * The audio playback modal should be shown again for an explicit mode choice.
      */
     fun requiresAudioModeReselection(sampleRateHz: Int): Boolean =
         audioPlaybackModePersisted &&
-            audioPlaybackMode == AudioPlaybackModeOptions.AUTO_TUNED_HETERODYNE.value &&
-            !isAutoHeterodyneSampleRateApplicable(sampleRateHz)
+            !isPlaybackModeSampleRateSupported(audioPlaybackMode, sampleRateHz)
 
     fun effectiveAudioPlaybackMode(sampleRateHz: Int): Int {
         val mode = if (audioPlaybackModePersisted)
@@ -565,6 +562,28 @@ data class Settings(
 
         fun isAutoHeterodyneSampleRateApplicable(sampleRateHz: Int): Boolean =
             sampleRateHz >= AUTO_HET_MIN_SAMPLE_RATE_HZ
+
+        /**
+         * Lowest sample rate the internal GenericBatNet model accepts, which the
+         * smart features depend on. Null until the model catalog has been read;
+         * the model sets it once at startup.
+         */
+        @Volatile
+        var liveSystemMinSampleRateHz: Int? = null
+
+        /** True when GenericBatNet can ingest [sampleRateHz], so smart features can run. */
+        fun isSmartSampleRateApplicable(sampleRateHz: Int): Boolean =
+            liveSystemMinSampleRateHz?.let { sampleRateHz >= it } ?: false
+
+        /** True when playback [mode] can run at [sampleRateHz]. */
+        fun isPlaybackModeSampleRateSupported(mode: Int, sampleRateHz: Int): Boolean =
+            when (mode) {
+                AudioPlaybackModeOptions.AUTO_TUNED_HETERODYNE.value ->
+                    isAutoHeterodyneSampleRateApplicable(sampleRateHz)
+                AudioPlaybackModeOptions.SMART_HETERODYNE.value ->
+                    isSmartSampleRateApplicable(sampleRateHz)
+                else -> true
+            }
 
         /**
          * BattyBirdNET window (144000 samples at 256 kHz). Used when the

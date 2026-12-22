@@ -152,20 +152,17 @@ class SpectrogramUI(
 
     /**
      * True when the detector behind auto trigger [mode] can run: the classifier
-     * trigger needs Auto Id on, and the smart trigger needs GenericBatNet, which
-     * only accepts sample rates from [liveSystemMinSampleRateHz].
+     * trigger needs Auto Id on, and the smart trigger needs a sample rate that
+     * GenericBatNet accepts.
      */
     private fun triggerDetectorReady(
         mode: Int,
         autoIdEnabled: Boolean,
         sampleRateHz: Int?,
-        liveSystemMinSampleRateHz: Int?,
     ): Boolean = when (mode) {
         Settings.AutoTriggerModeOptions.CLASSIFIER.value -> autoIdEnabled
         Settings.AutoTriggerModeOptions.SMART.value ->
-            sampleRateHz != null &&
-                liveSystemMinSampleRateHz != null &&
-                sampleRateHz >= liveSystemMinSampleRateHz
+            sampleRateHz != null && Settings.isSmartSampleRateApplicable(sampleRateHz)
         else -> true
     }
 
@@ -1561,14 +1558,11 @@ class SpectrogramUI(
         val manualRecordingChecked by buttonState.manualRecordingChecked
         val triggeredRecordingChecked by buttonState.triggeredRecordingChecked
         val autoTriggerMode by uiState.autoTriggerMode
-        val liveSystemMinSampleRateHz by model.liveSystemMinSampleRateHzFlow
-            .collectAsStateWithLifecycle()
         // model.settings is not Compose state; localAutoId updates when Settings closes.
         val detectorReady = triggerDetectorReady(
             autoTriggerMode,
             localAutoId.current,
             uiState.samplingRateHz.value,
-            liveSystemMinSampleRateHz,
         )
         val liveRecordingAvailable =
             appMode.intValue == AppMode.LIVE.value &&
@@ -1858,7 +1852,6 @@ class SpectrogramUI(
                 newSettings.autoTriggerMode,
                 autoIdEnabled,
                 uiState.samplingRateHz.value,
-                model.liveSystemMinSampleRateHzFlow.value,
             )
             if (!disarmTriggeredRecordingIfNotReady(detectorReady)) {
                 val triggerModeChanged = previousSettings == null ||

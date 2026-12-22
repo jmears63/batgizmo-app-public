@@ -262,9 +262,10 @@ class AudioConfig {
                                     Settings.AudioPlaybackModeOptions.DIRECT,
                                     Settings.AudioPlaybackModeOptions.TIME_EXPANSION ->
                                         isViewer
-                                    Settings.AudioPlaybackModeOptions.AUTO_TUNED_HETERODYNE ->
-                                        Settings.isAutoHeterodyneSampleRateApplicable(sampleRateHz)
-                                    else -> true
+                                    // Auto and smart heterodyne need a high enough rate.
+                                    else -> Settings.isPlaybackModeSampleRateSupported(
+                                        option.value, sampleRateHz
+                                    )
                                 }
                             }
                         ) { value ->

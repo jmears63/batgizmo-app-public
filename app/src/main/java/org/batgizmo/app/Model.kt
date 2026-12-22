@@ -650,10 +650,6 @@ class UIModel(application: Application,
     @Volatile
     private var smartTriggerArmed = false
 
-    /** Lowest sample rate the internal GenericBatNet model accepts; null until known. */
-    private val mutableLiveSystemMinSampleRateHzFlow = MutableStateFlow<Int?>(null)
-    val liveSystemMinSampleRateHzFlow: StateFlow<Int?> =
-        mutableLiveSystemMinSampleRateHzFlow.asStateFlow()
 
     private val audioProgressChannel = Channel<Int>(Channel.CONFLATED)
     val audioProgressFlow = audioProgressChannel.receiveAsFlow()
@@ -953,10 +949,10 @@ class UIModel(application: Application,
 
         mlSummaryAccumulator.start(viewModelScope)
 
-        // Smart trigger availability depends on the live-system model's sample rate.
+        // Smart features depend on the live-system model's minimum sample rate.
         viewModelScope.launch(Dispatchers.Default) {
             MlCatalog.ensureInitialized(getApplication())
-            mutableLiveSystemMinSampleRateHzFlow.value =
+            Settings.liveSystemMinSampleRateHz =
                 MlActiveModels.liveSystemMinSampleRateHz(getApplication<Application>().assets)
         }
 
