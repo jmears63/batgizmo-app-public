@@ -10,6 +10,7 @@
   "enableSuppressionsButton": false,
   "liveSystem": true,
   "defaultVariantId": "genericbatnet/heatmap",
+  "inferInstances": 1,
   "preprocess": {
     "pcen": true
   },

@@ -52,7 +52,9 @@ enum class MlOverflowPolicy {
  *
  * Raw PCM is ingested once, then a metadata-driven graph shares resample /
  * window / optional STFT / optional PCEN stages across active models. Each
- * model has its own infer thread and LiteRT instance.
+ * model has [MlModelDescriptor.inferInstances] infer threads (default one),
+ * each with its own LiteRT instance, all draining one queue. With more than
+ * one instance, results for a model can arrive out of window order.
  *
  * Under [MlOverflowPolicy.DropIfFull], [tryEnqueue] drops when [pendingRawCount]
  * already reaches [MAX_LIVE_QUEUED].
@@ -598,41 +600,65 @@ class MlProcessor(
     private inner class ModelWorker(
         val descriptor: MlModelDescriptor,
     ) {
+        /** Jobs for this model, shared by every [instances] thread. */
         val inferQueue = LinkedBlockingQueue<InferItem>()
         val inferPendingCount = AtomicInteger(0)
-        /** Last [geoEpoch] applied on this worker's infer thread. */
-        var appliedGeoEpoch: Long = -1L
-        @Volatile
-        var model: MlModelBase? = null
-        var thread: Thread? = null
+
+        /** Instances currently inside [MlModelBase.predict]; for the timing log. */
+        val inferRunningCount = AtomicInteger(0)
 
         /**
-         * Open the model on the infer thread only. Geo is applied via
-         * [syncGeoOnInferThread], not here from other threads.
+         * One infer thread and its own compiled model. [MlModelBase] is not
+         * thread-safe, so instances never share a model.
          */
-        fun ensureModel(): MlModelBase? {
-            model?.let { return it }
-            return try {
-                MlCatalog.ensureInitialized(appContext)
-                MlCatalog.openModel(appContext.assets, descriptor.id).also { opened ->
-                    model = opened
-                    Timber.i(
-                        "MlProcessor: loaded Auto Id model ${opened.id} " +
-                            "(${opened.sampleRateHz} Hz, ${opened.windowSamples} samples" +
-                            "${if (opened.descriptor.stft != null) ", stft" else ""})"
+        inner class Instance(val index: Int) {
+            /** Last [geoEpoch] applied on this instance's infer thread. */
+            var appliedGeoEpoch: Long = -1L
+            @Volatile
+            var model: MlModelBase? = null
+            var thread: Thread? = null
+
+            /**
+             * Open the model on the infer thread only. Geo is applied via
+             * [syncGeoOnInferThread], not here from other threads.
+             */
+            fun ensureModel(): MlModelBase? {
+                model?.let { return it }
+                return try {
+                    MlCatalog.ensureInitialized(appContext)
+                    // Compile a private model instance for this infer thread.
+                    MlCatalog.openModel(appContext.assets, descriptor.id).also { opened ->
+                        model = opened
+                        Timber.i(
+                            "MlProcessor: loaded Auto Id model ${opened.id} " +
+                                "instance ${index + 1}/${descriptor.inferInstances} " +
+                                "(${opened.sampleRateHz} Hz, ${opened.windowSamples} samples" +
+                                "${if (opened.descriptor.stft != null) ", stft" else ""})"
+                        )
+                    }
+                } catch (e: Exception) {
+                    Timber.e(
+                        e,
+                        "MlProcessor: failed to load Auto Id model ${descriptor.id} " +
+                            "instance ${index + 1}"
                     )
+                    null
                 }
-            } catch (e: Exception) {
-                Timber.e(e, "MlProcessor: failed to load Auto Id model ${descriptor.id}")
-                null
+            }
+
+            /** Infer-thread only. */
+            fun closeModel() {
+                model?.close()
+                model = null
+                appliedGeoEpoch = -1L
             }
         }
 
-        /** Infer-thread only. */
-        fun closeModel() {
-            model?.close()
-            model = null
-            appliedGeoEpoch = -1L
+        val instances: List<Instance> = List(descriptor.inferInstances) { Instance(it) }
+
+        /** Wake every infer thread of this worker so each one exits. */
+        fun offerShutdown() {
+            repeat(instances.size) { inferQueue.offer(InferItem.Shutdown) }
         }
     }
 
@@ -780,12 +806,12 @@ class MlProcessor(
      * Infer-thread only: apply the latest [geoSnapshot] to [bird] when [geoEpoch]
      * has advanced since this worker last synced.
      */
-    private fun syncGeoOnInferThread(worker: ModelWorker, bird: BirdNetModel) {
+    private fun syncGeoOnInferThread(instance: ModelWorker.Instance, bird: BirdNetModel) {
         val epochNow = geoEpoch.get()
-        if (epochNow == worker.appliedGeoEpoch) return
+        if (epochNow == instance.appliedGeoEpoch) return
         bird.resetGeoFilter()
         geoSnapshot?.let { bird.setGeoSnapshot(it) }
-        worker.appliedGeoEpoch = epochNow
+        instance.appliedGeoEpoch = epochNow
     }
 
     fun reset(sampleRateHz: Int) {
@@ -824,7 +850,7 @@ class MlProcessor(
                 }
             }
             if (sawInferShutdown) {
-                worker.inferQueue.offer(InferItem.Shutdown)
+                worker.offerShutdown()
             }
         }
         rawQueue.offer(RawItem.ClearStream)
@@ -911,12 +937,14 @@ class MlProcessor(
         check(!running) { "MlProcessor already started" }
         running = true
         for (worker in modelWorkers.values) {
-            val t = Thread({
-                Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-                inferLoop(worker, onResult)
-            }, "MlInfer-${worker.descriptor.id}")
-            worker.thread = t
-            t.start()
+            for (instance in worker.instances) {
+                val t = Thread({
+                    Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+                    inferLoop(worker, instance, onResult)
+                }, inferThreadName(worker, instance))
+                instance.thread = t
+                t.start()
+            }
         }
         val preprocess = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
@@ -946,29 +974,32 @@ class MlProcessor(
             }
         }
         for (worker in modelWorkers.values) {
-            val t = worker.thread
-            try {
-                t?.join(5_000)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-            }
-            if (t?.isAlive == true) {
-                Timber.w("MlProcessor: infer ${worker.descriptor.id} still alive; interrupting")
-                t.interrupt()
+            for (instance in worker.instances) {
+                val t = instance.thread
+                val name = inferThreadName(worker, instance)
                 try {
-                    t.join(5_000)
+                    t?.join(5_000)
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 }
+                if (t?.isAlive == true) {
+                    Timber.w("MlProcessor: $name still alive; interrupting")
+                    t.interrupt()
+                    try {
+                        t.join(5_000)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                }
+                if (t?.isAlive == true) {
+                    Timber.e(
+                        "MlProcessor: $name did not exit; " +
+                            "leaving model close to that thread"
+                    )
+                }
+                // Model is closed in inferLoop's finally — never from this thread.
+                instance.thread = null
             }
-            if (t?.isAlive == true) {
-                Timber.e(
-                    "MlProcessor: infer ${worker.descriptor.id} did not exit; " +
-                        "leaving model close to that thread"
-                )
-            }
-            // Model is closed in inferLoop's finally — never from this thread.
-            worker.thread = null
         }
         preprocessThread = null
         activeWorkCount.set(0)
@@ -986,7 +1017,7 @@ class MlProcessor(
                     RawItem.Shutdown -> {
                         for (r in rates) r.clear()
                         for (worker in modelWorkers.values) {
-                            worker.inferQueue.offer(InferItem.Shutdown)
+                            worker.offerShutdown()
                         }
                         break
                     }
@@ -1006,7 +1037,7 @@ class MlProcessor(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             for (worker in modelWorkers.values) {
-                worker.inferQueue.offer(InferItem.Shutdown)
+                worker.offerShutdown()
             }
         } finally {
             for (r in rates) r.clear()
@@ -1104,8 +1135,21 @@ class MlProcessor(
         }
     }
 
-    private fun inferLoop(worker: ModelWorker, onResult: (MlResult) -> Unit) {
+    /** Thread name; the instance number is shown only when a model has several. */
+    private fun inferThreadName(worker: ModelWorker, instance: ModelWorker.Instance): String {
+        val base = "MlInfer-${worker.descriptor.id}"
+        return if (worker.instances.size > 1) "$base-${instance.index + 1}" else base
+    }
+
+    private fun inferLoop(
+        worker: ModelWorker,
+        instance: ModelWorker.Instance,
+        onResult: (MlResult) -> Unit,
+    ) {
         try {
+            // Compile before taking any job, so a job is never held by an
+            // instance that is still compiling while the others are free.
+            instance.ensureModel()
             while (true) {
                 when (val item = worker.inferQueue.take()) {
                     InferItem.Shutdown -> break
@@ -1117,7 +1161,7 @@ class MlProcessor(
                             continue
                         }
                         try {
-                            onResult(inferWindow(worker, item))
+                            onResult(inferWindow(worker, instance, item))
                         } finally {
                             markWorkFinished()
                             publishBuffering()
@@ -1129,7 +1173,7 @@ class MlProcessor(
             Thread.currentThread().interrupt()
         } finally {
             // Own the LiteRT lifetime on this thread only (thread-safe close).
-            worker.closeModel()
+            instance.closeModel()
         }
     }
 
@@ -1156,7 +1200,11 @@ class MlProcessor(
                 (ringFill > 0 && ringFill < minWindowSamples)
     }
 
-    private fun inferWindow(worker: ModelWorker, job: InferItem.Job): MlResult {
+    private fun inferWindow(
+        worker: ModelWorker,
+        instance: ModelWorker.Instance,
+        job: InferItem.Job,
+    ): MlResult {
         fun completedResult(
             detections: List<MlDetection> = emptyList(),
         ): MlResult = MlResult(
@@ -1166,16 +1214,22 @@ class MlProcessor(
             modelId = worker.descriptor.id,
         )
 
-        val autoId = worker.ensureModel() ?: return completedResult()
+        val autoId = instance.ensureModel() ?: return completedResult()
         if (autoId is BirdNetModel) {
-            syncGeoOnInferThread(worker, autoId)
+            syncGeoOnInferThread(instance, autoId)
         }
         val detectionThreshold = autoId.detectionThreshold
         val suppressed = suppressedByModel[worker.descriptor.id].orEmpty()
 
         return try {
             val inferStartedAtMs = SystemClock.elapsedRealtime()
-            val scores = autoId.predict(job.input)
+            // Instances (including this one) inside predict when it started.
+            val runningAtStart = worker.inferRunningCount.incrementAndGet()
+            val scores = try {
+                autoId.predict(job.input)
+            } finally {
+                worker.inferRunningCount.decrementAndGet()
+            }
             val labelDiscard = autoId.labelDiscard
             val labelKeys = autoId.labelKeys
             var displayLabels: List<String>? = null
@@ -1229,7 +1283,9 @@ class MlProcessor(
                     "pcen ${formatMs(job.pcenMs)} ms, " +
                     "spectrogram-prep ${formatMs(job.spectrogramPrepMs)} ms, " +
                     "infer-queue ${job.inferQueueLengthWhenQueued} deep / $inferQueueWaitMs ms, " +
-                    "infer $inferMs ms, total $totalMs ms"
+                    "infer $inferMs ms (instance ${instance.index + 1}/" +
+                    "${worker.instances.size}, $runningAtStart running at start), " +
+                    "total $totalMs ms"
             val where =
                 "buffer #${job.bufferId} offset ${job.streamSampleOffset}"
             if (detections.isEmpty()) {

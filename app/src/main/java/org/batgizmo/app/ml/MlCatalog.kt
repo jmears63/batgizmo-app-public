@@ -1131,6 +1131,8 @@ object MlCatalog {
         val subtractNoiseBaseline: Boolean,
         /** `preprocess.gaussianSigmaTimeBins`; omitted means 0 (no blur). */
         val gaussianSigmaTimeBins: Float,
+        /** family.json `inferInstances`; omitted means [DEFAULT_INFER_INSTANCES]. */
+        val inferInstances: Int,
     )
 
     private fun readFamilyJson(
@@ -1158,6 +1160,10 @@ object MlCatalog {
             }
         }
         val preprocess = readPreprocessFlags(json)
+        val inferInstances = json.optInt("inferInstances", DEFAULT_INFER_INSTANCES)
+        require(inferInstances >= 1) {
+            "inferInstances must be >= 1 (got $inferInstances)"
+        }
         return FamilyInfo(
             id = json.getString("id"),
             displayName = json.getString("displayName"),
@@ -1186,6 +1192,7 @@ object MlCatalog {
             pcen = preprocess.pcen,
             subtractNoiseBaseline = preprocess.subtractNoiseBaseline,
             gaussianSigmaTimeBins = preprocess.gaussianSigmaTimeBins,
+            inferInstances = inferInstances,
         )
     }
 
@@ -1281,6 +1288,7 @@ object MlCatalog {
             subtractNoiseBaseline = family.subtractNoiseBaseline,
             gaussianSigmaTimeBins = family.gaussianSigmaTimeBins,
             peakParams = peakParams,
+            inferInstances = family.inferInstances,
         )
     }
 

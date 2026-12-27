@@ -113,7 +113,19 @@ data class MlModelDescriptor(
      * Required for a GenericBatNet profiles graph; null for other kinds.
      */
     val peakParams: ChirpPeakParams? = null,
+    /**
+     * Number of infer threads for this model, each with its own compiled
+     * model instance. From family.json `inferInstances`; omitted means
+     * [DEFAULT_INFER_INSTANCES]. Always at least 1.
+     */
+    val inferInstances: Int = DEFAULT_INFER_INSTANCES,
 ) {
+    init {
+        require(inferInstances >= 1) {
+            "inferInstances must be >= 1 (got $inferInstances, model $id)"
+        }
+    }
+
     /** Stable label keys; computed once (BirdNET has ~6.5k classes). */
     val labelKeys: List<String> = labelCatalog.map { it.key }
 
@@ -188,7 +200,10 @@ interface MlModelBase : AutoCloseable {
 }
 
 /** Default LiteRT thread count for interpreters. */
-const val DEFAULT_TFLITE_NUM_THREADS = 4
+const val DEFAULT_TFLITE_NUM_THREADS = 2    // I think this only makes a difference for CPU inference, not GPU.
+
+/** Default number of infer threads (and compiled model instances) per model. */
+const val DEFAULT_INFER_INSTANCES = 1
 
 /**
  * Confidence column when [MlModelDescriptor.outputColumns] is set.
