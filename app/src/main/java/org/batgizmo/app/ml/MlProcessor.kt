@@ -51,8 +51,8 @@ enum class MlOverflowPolicy {
  * Multi-model ML processing backend.
  *
  * Raw PCM is ingested once, then a metadata-driven graph shares resample /
- * window / optional STFT stages across active models. Each model
- * has its own infer thread and LiteRT instance.
+ * window / optional STFT / optional PCEN stages across active models. Each
+ * model has its own infer thread and LiteRT instance.
  *
  * Under [MlOverflowPolicy.DropIfFull], [tryEnqueue] drops when [pendingRawCount]
  * already reaches [MAX_LIVE_QUEUED].
@@ -99,6 +99,8 @@ class MlProcessor(
             val inferQueueLengthWhenQueued: Int,
             /** Native STFT time for this window, 0 for models that take raw PCM. */
             val stftMs: Double = 0.0,
+            /** PCEN time for this window, 0 when the consumer does not enable PCEN. */
+            val pcenMs: Double = 0.0,
             /** Dropping the low bins and copying the spectrogram for this model. */
             val spectrogramPrepMs: Double = 0.0,
         ) : InferItem()
@@ -355,10 +357,16 @@ class MlProcessor(
         }
     }
 
+    private data class StftConsumerGroup(
+        val stft: MlStftParams,
+        val modelIds: List<String>,
+        val pcen: Boolean,
+    )
+
     private inner class WindowStream(
         val windowing: MlWindowing,
         val pcmModelIds: List<String>,
-        val stftGroups: List<Pair<MlStftParams, List<String>>>,
+        val stftGroups: List<StftConsumerGroup>,
     ) {
         val ring = FloatRing()
         private var ringStartEpochSec = 0.0
@@ -443,7 +451,9 @@ class MlProcessor(
                     resampleMs,
                 )
             }
-            for ((stft, modelIds) in stftGroups) {
+            for (group in stftGroups) {
+                val stft = group.stft
+                val modelIds = group.modelIds
                 if (modelIds.isEmpty()) continue
                 val stftHandle = ensureStft(stft)
                 val spectrogram = stftHandle?.process(window)
@@ -458,6 +468,24 @@ class MlProcessor(
                 val input = stft.dropBinsBelow(spectrogram, nFrames)
                 val dropMs = nsToMs(System.nanoTime() - dropStartedNs)
                 val keptBins = stft.keptFreqBins()
+                val pcenMs = if (group.pcen) {
+                    val pcenStartedNs = System.nanoTime()
+                    pcenMagnitudeInPlace(
+                        input,
+                        nFrames,
+                        keptBins,
+                        pcenSmoothCoeff(windowing.modelSampleRateHz.toFloat()),
+                        pcenInputScale(stft.fftSize),
+                    )
+                    val elapsedMs = nsToMs(System.nanoTime() - pcenStartedNs)
+                    Timber.i(
+                        "MlProcessor: pcen ${formatMs(elapsedMs)} ms " +
+                            "(fft=${stft.fftSize} bins=$keptBins frames=$nFrames)"
+                    )
+                    elapsedMs
+                } else {
+                    0.0
+                }
                 for ((index, modelId) in modelIds.withIndex()) {
                     val worker = workers[modelId] ?: continue
                     val copyStartedNs = System.nanoTime()
@@ -473,6 +501,7 @@ class MlProcessor(
                         streamSampleOffset,
                         resampleMs,
                         stftMs = stftHandle.lastProcessMs,
+                        pcenMs = pcenMs,
                         spectrogramPrepMs = prepMs,
                     )
                 }
@@ -504,6 +533,7 @@ class MlProcessor(
             streamSampleOffset: Long,
             resampleMs: Long,
             stftMs: Double = 0.0,
+            pcenMs: Double = 0.0,
             spectrogramPrepMs: Double = 0.0,
         ) {
             if (ctx.jobEpoch != epoch.get()) return
@@ -539,6 +569,7 @@ class MlProcessor(
                 inferQueuedAtElapsedRealtimeMs = inferQueuedAtMs,
                 inferQueueLengthWhenQueued = inferDepth,
                 stftMs = stftMs,
+                pcenMs = pcenMs,
                 spectrogramPrepMs = spectrogramPrepMs,
             )
             val offered = if (overflowPolicy == MlOverflowPolicy.QueueAll) {
@@ -1007,7 +1038,11 @@ class MlProcessor(
                         windowing = w.windowing,
                         pcmModelIds = w.pcmModels.map { it.id },
                         stftGroups = w.stftGroups.map { g ->
-                            g.stft to g.models.map { it.id }
+                            StftConsumerGroup(
+                                stft = g.stft,
+                                modelIds = g.models.map { it.id },
+                                pcen = g.pcen,
+                            )
                         },
                     )
                 },
@@ -1191,6 +1226,7 @@ class MlProcessor(
             val timing =
                 "job-queue-wait ${job.queueWaitMs} ms, resample ${job.resampleMs} ms, " +
                     "stft ${formatMs(job.stftMs)} ms, " +
+                    "pcen ${formatMs(job.pcenMs)} ms, " +
                     "spectrogram-prep ${formatMs(job.spectrogramPrepMs)} ms, " +
                     "infer-queue ${job.inferQueueLengthWhenQueued} deep / $inferQueueWaitMs ms, " +
                     "infer $inferMs ms, total $totalMs ms"

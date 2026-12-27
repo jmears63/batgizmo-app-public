@@ -91,8 +91,8 @@ data class MlModelDescriptor(
      */
     val liveSystem: Boolean = false,
     /**
-     * When true, the STFT stage emits unnormalized |X| and GenericBatNet
-     * applies own PCEN. From family.json `preprocess.pcen`; omitted means
+     * When true, the STFT stage emits unnormalized |X| and preprocess
+     * applies PCEN. From family.json `preprocess.pcen`; omitted means
      * false.
      */
     val pcen: Boolean = false,

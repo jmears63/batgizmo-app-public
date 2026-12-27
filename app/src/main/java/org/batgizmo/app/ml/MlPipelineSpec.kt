@@ -27,7 +27,7 @@ package org.batgizmo.app.ml
  *
  * Built dynamically: only rates / window configs / STFT configs that at least
  * one active model needs are present. Shared keys avoid repeating r8brain /
- * window / STFT work when several models agree on metadata.
+ * window / STFT / PCEN work when several models agree on metadata.
  */
 data class MlPipelineSpec(
     val rateBranches: List<RateBranch>,
@@ -51,6 +51,8 @@ data class MlPipelineSpec(
     data class StftGroup(
         val stft: MlStftParams,
         val models: List<MlModelDescriptor>,
+        /** True when this group applies PCEN on the preprocess thread. */
+        val pcen: Boolean,
     )
 
     /** All model descriptors that appear as leaves in this graph. */
@@ -98,7 +100,13 @@ data class MlPipelineSpec(
                             }
                             .groupBy({ it.first }, { it.second })
                             .entries
-                            .map { (stft, models) -> StftGroup(stft, models) }
+                            .map { (stft, models) ->
+                                StftGroup(
+                                    stft = stft,
+                                    models = models,
+                                    pcen = models.any { it.pcen },
+                                )
+                            }
                         WindowBranch(
                             windowing = windowing,
                             pcmModels = pcm,

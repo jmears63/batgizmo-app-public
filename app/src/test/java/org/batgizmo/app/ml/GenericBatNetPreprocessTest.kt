@@ -86,7 +86,7 @@ class GenericBatNetPreprocessTest {
             36.24f, 5.79f, 26.43f,
         )
         // Training divides |X| by the Hann window sum, 512 / 2.
-        val inputScale = 2147483648.0 / (512 / 2.0)
+        val inputScale = pcenInputScale(512)
         pcenMagnitudeInPlace(values, 6, 3, pcenSmoothCoeff(256_000f), inputScale)
         val expected = floatArrayOf(
             11.389338f, 11.348073f, 11.365910f,

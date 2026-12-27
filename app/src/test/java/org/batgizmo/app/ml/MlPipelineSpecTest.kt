@@ -125,9 +125,23 @@ class MlPipelineSpecTest {
         )
         val groups = spec.rateBranches.single().windowBranches.single().stftGroups
         assertEquals(2, groups.size)
-        val byId = groups.associate { g -> g.models.single().id to g.stft.scale }
-        assertEquals(MlStftScale.LogPower, byId["log/a"])
-        assertEquals(MlStftScale.UnnormalizedMagnitude, byId["pcen/a"])
+        val byId = groups.associate { g -> g.models.single().id to g }
+        assertEquals(MlStftScale.LogPower, byId.getValue("log/a").stft.scale)
+        assertEquals(false, byId.getValue("log/a").pcen)
+        assertEquals(MlStftScale.UnnormalizedMagnitude, byId.getValue("pcen/a").stft.scale)
+        assertEquals(true, byId.getValue("pcen/a").pcen)
+    }
+
+    @Test
+    fun build_sharesStftAndPcen_whenPcenModelsMatch() {
+        val base = MlStftParams(fftSize = 512, hopSamples = 128)
+        val a = descriptor("pcen/a", sampleRateHz = 256_000, stft = base, pcen = true)
+        val b = descriptor("pcen/b", sampleRateHz = 256_000, stft = base, pcen = true)
+        val spec = MlPipelineSpec.build(listOf(a, b), captureSampleRateHz = 256_000)
+        val groups = spec.rateBranches.single().windowBranches.single().stftGroups
+        assertEquals(1, groups.size)
+        assertEquals(true, groups.single().pcen)
+        assertEquals(listOf(a.id, b.id), groups.single().models.map { it.id })
     }
 
     @Test

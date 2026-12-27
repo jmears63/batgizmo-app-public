@@ -200,7 +200,7 @@ abstract class SpectrogramModel(
 
     /**
      * Runs [predictTimed], then logs the elapsed time of every stage of this
-     * invocation after the shared STFT and before the chirps are chosen.
+     * invocation after shared preprocess and before the chirps are chosen.
      */
     override fun predict(input: MlModelInput): FloatArray {
         stageTimer.reset()

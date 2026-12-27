@@ -24,10 +24,7 @@ package org.batgizmo.app.ml
 
 import android.content.res.AssetManager
 import kotlin.math.exp
-import kotlin.math.ln
 import kotlin.math.max
-import kotlin.math.pow
-import kotlin.math.sqrt
 
 /**
  * GenericBatNet (live-system heatmap) specialisation of [SpectrogramModel].
@@ -41,20 +38,10 @@ class GenericBatNetModel(
     numThreads: Int = DEFAULT_TFLITE_NUM_THREADS,
 ) : SpectrogramModel(assets, descriptor, numThreads) {
 
-    private val pcenCoeff = pcenSmoothCoeff(sampleRateHz.toFloat())
-
     /**
-     * Scale applied to the unnormalized |X| before PCEN. Training takes
-     * scipy's `stft` magnitude, which divides by the window sum, then
-     * multiplies by 2**31. A periodic Hann window sums to `fftSize / 2`.
-     */
-    private val pcenInputScale: Double =
-        PCEN_AUDIO_SCALE / (requireNotNull(descriptor.stft).fftSize / 2.0)
-
-    /**
-     * Training feeds the network the PCEN spectrogram only. Baseline
-     * subtraction and time-axis Gaussian blur stay available when a pack
-     * still asks for them.
+     * When PCEN is enabled, preprocess has already applied it. Baseline
+     * subtraction and time-axis Gaussian blur stay here when a pack asks
+     * for them.
      */
     override fun preprocessSpectrogram(
         values: FloatArray,
@@ -62,16 +49,10 @@ class GenericBatNetModel(
         nFreqBins: Int,
     ): FloatArray {
         val sigmaTime = descriptor.gaussianSigmaTimeBins
-        if (!descriptor.pcen && !descriptor.subtractNoiseBaseline && sigmaTime <= 0f) {
+        if (!descriptor.subtractNoiseBaseline && sigmaTime <= 0f) {
             return values
         }
-        // When PCEN is on, the shared STFT already emits unnormalized |X|.
         val out = stageTimer.time("copy-spectrogram") { values.copyOf() }
-        if (descriptor.pcen) {
-            stageTimer.time("pcen") {
-                pcenMagnitudeInPlace(out, nFrames, nFreqBins, pcenCoeff, pcenInputScale)
-            }
-        }
         if (descriptor.subtractNoiseBaseline) {
             stageTimer.time("subtract-band-mean") {
                 subtractBandMeanInPlace(out, nFrames, nFreqBins)
@@ -105,82 +86,6 @@ class GenericBatNetModel(
         genericBatNetSpectrogramChirps(
             presence, hetrefHz, pulseLengthS, durationSec, threshold,
         )
-}
-
-// librosa.pcen defaults, and the scale BatDetect2 applies before that call.
-// BD2 passes sr=sample_rate/10 and leaves hop_length at librosa's default
-// of 512. That hop is what sets the smoother.
-private const val PCEN_GAIN = 1.0  // Librosa has 0.98. We use 1.0 for simpler/faster maths.
-private const val PCEN_BIAS = 2.0
-private const val PCEN_POWER = 0.5
-private const val PCEN_TIME_CONSTANT_S = 2.4
-private const val PCEN_EPS = 1e-6
-private const val PCEN_LIBROSA_HOP = 512.0
-private const val PCEN_SR_DIVISOR = 10.0
-private const val PCEN_AUDIO_SCALE = 2147483648.0 // 2**31
-
-/**
- * IIR coefficient b for BD2's librosa.pcen call at this sample rate.
- *
- * librosa derives b from time_constant * sr / hop_length. BD2 passes
- * sr = sample_rate / 10 and leaves hop_length at 512.
- */
-internal fun pcenSmoothCoeff(sampleRateHz: Float): Float {
-    val tFrames =
-        PCEN_TIME_CONSTANT_S * (sampleRateHz / PCEN_SR_DIVISOR) / PCEN_LIBROSA_HOP
-    return (
-        (sqrt(1.0 + 4.0 * tFrames * tFrames) - 1.0) /
-            (2.0 * tFrames * tFrames)
-        ).toFloat()
-}
-
-/**
- * Own PCEN of a magnitude spectrogram (librosa.pcen formula).
- *
- * [values] is frame-major (`frame * nFreqBins + bin`), non-negative
- * unnormalized |STFT| from the native STFT PCEN path. Multiplies by
- * [inputScale] (default 2**31), then applies [gain], bias, [power], and eps
- * (librosa's defaults). The smoother starts from librosa's unit-step state of 1.
- *
- * The automatic gain control is `(eps + smoothed) ** -gain`, and the output is
- * `bias**power * ((1 + x * agc / bias) ** power - 1)`. Two cases avoid
- * exp and ln: a [gain] of 0.5 uses a reciprocal square root, and a [power] of
- * 0.5 uses a square root. Both give the same result as the general form.
- */
-internal fun pcenMagnitudeInPlace(
-    values: FloatArray,
-    nFrames: Int,
-    nFreqBins: Int,
-    coeff: Float,
-    inputScale: Double = PCEN_AUDIO_SCALE,
-    gain: Double = PCEN_GAIN,
-    power: Double = PCEN_POWER,
-) {
-    require(values.size == nFrames * nFreqBins) {
-        "spectrogram size ${values.size} != $nFrames * $nFreqBins"
-    }
-    if (nFrames == 0) return
-    val oneMinusB = 1.0 - coeff
-    val biasPow = PCEN_BIAS.pow(power)
-    val invBias = 1.0 / PCEN_BIAS
-    val agcIsRsqrt = gain == 0.5
-    val agcIsOne = gain == 1.0
-    val powerIsSqrt = power == 0.5
-    val state = DoubleArray(nFreqBins) { 1.0 }
-    for (frame in 0 until nFrames) {
-        val base = frame * nFreqBins
-        for (bin in 0 until nFreqBins) {
-            val scaled = values[base + bin].toDouble() * inputScale
-            state[bin] = coeff * scaled + oneMinusB * state[bin]
-            // (eps + smoothed) ** -gain
-            val agc =
-                if (agcIsOne) 1.0 / (PCEN_EPS + state[bin])
-                else exp(-gain * ln(PCEN_EPS + state[bin]))
-            val ratio = 1.0 + scaled * agc * invBias
-            val raised = if (powerIsSqrt) sqrt(ratio) else exp(power * ln(ratio))
-            values[base + bin] = (biasPow * (raised - 1.0)).toFloat()
-        }
-    }
 }
 
 /**
