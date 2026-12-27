@@ -110,7 +110,7 @@ class GenericBatNetModel(
 // librosa.pcen defaults, and the scale BatDetect2 applies before that call.
 // BD2 passes sr=sample_rate/10 and leaves hop_length at librosa's default
 // of 512. That hop is what sets the smoother.
-private const val PCEN_GAIN = 0.98
+private const val PCEN_GAIN = 1.0  // Librosa has 0.98. We use 1.0 for simpler/faster maths.
 private const val PCEN_BIAS = 2.0
 private const val PCEN_POWER = 0.5
 private const val PCEN_TIME_CONSTANT_S = 2.4
@@ -164,6 +164,7 @@ internal fun pcenMagnitudeInPlace(
     val biasPow = PCEN_BIAS.pow(power)
     val invBias = 1.0 / PCEN_BIAS
     val agcIsRsqrt = gain == 0.5
+    val agcIsOne = gain == 1.0
     val powerIsSqrt = power == 0.5
     val state = DoubleArray(nFreqBins) { 1.0 }
     for (frame in 0 until nFrames) {
@@ -173,7 +174,7 @@ internal fun pcenMagnitudeInPlace(
             state[bin] = coeff * scaled + oneMinusB * state[bin]
             // (eps + smoothed) ** -gain
             val agc =
-                if (agcIsRsqrt) 1.0 / sqrt(PCEN_EPS + state[bin])
+                if (agcIsOne) 1.0 / (PCEN_EPS + state[bin])
                 else exp(-gain * ln(PCEN_EPS + state[bin]))
             val ratio = 1.0 + scaled * agc * invBias
             val raised = if (powerIsSqrt) sqrt(ratio) else exp(power * ln(ratio))
