@@ -43,11 +43,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -590,6 +594,14 @@ class UIModel(application: Application,
     private val mutableMlBusyFlow = MutableStateFlow(false)
     val mlBusyFlow: StateFlow<Boolean> = mutableMlBusyFlow.asStateFlow()
     private var mlBusyCollectJob: Job? = null
+
+    /** One event per live ML queue drop; the UI flashes the button bar on each. */
+    private val mutableMlQueueDropFlow = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val mlQueueDropFlow: SharedFlow<Unit> = mutableMlQueueDropFlow.asSharedFlow()
+    private var mlQueueDropCollectJob: Job? = null
 
     /**
      * True when the Auto Id client will ingest audio at the current sample rate
@@ -2180,6 +2192,8 @@ class UIModel(application: Application,
         mlBusyCollectJob?.cancel()
         mlBusyCollectJob = null
         mutableMlBusyFlow.value = false
+        mlQueueDropCollectJob?.cancel()
+        mlQueueDropCollectJob = null
         mlWillAcceptAudioCollectJob?.cancel()
         mlWillAcceptAudioCollectJob = null
         mutableMlWillAcceptAudioFlow.value = false
@@ -2205,6 +2219,10 @@ class UIModel(application: Application,
             client.isBusy.collect { busy ->
                 mutableMlBusyFlow.value = busy
             }
+        }
+        mlQueueDropCollectJob?.cancel()
+        mlQueueDropCollectJob = viewModelScope.launch {
+            client.queueDrops.collect { mutableMlQueueDropFlow.tryEmit(Unit) }
         }
         mlWillAcceptAudioCollectJob?.cancel()
         mlWillAcceptAudioCollectJob = viewModelScope.launch {

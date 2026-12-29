@@ -33,7 +33,9 @@ import kotlin.math.sqrt
 private const val PCEN_GAIN = 1.0  // Librosa has 0.98. We use 1.0 for simpler/faster maths.
 private const val PCEN_BIAS = 2.0
 private const val PCEN_POWER = 0.5
-private const val PCEN_TIME_CONSTANT_S = 2.4
+// Matches GenericBatNet pcen.PCEN_TIME_CONSTANT_S: ~60 ms of real smoothing at
+// 256 kHz with an STFT hop of 256 (it was 2.4 for the hop-128 model).
+private const val PCEN_TIME_CONSTANT_S = 1.2
 private const val PCEN_EPS = 1e-6
 private const val PCEN_LIBROSA_HOP = 512.0
 private const val PCEN_SR_DIVISOR = 10.0

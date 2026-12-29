@@ -31,3 +31,6 @@
 -keep class kotlin.jvm.functions.Function1 {
     public java.lang.Object invoke(java.lang.Object);
 }
+
+# LiteRT JNI uses class names and members at runtime.
+-keep class com.google.ai.edge.litert.* { *; }

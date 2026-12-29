@@ -25,8 +25,12 @@ package org.batgizmo.app.ml
 import android.content.Context
 import android.os.Process
 import android.os.SystemClock
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import timber.log.Timber
 import java.util.concurrent.LinkedBlockingQueue
@@ -548,6 +552,7 @@ class MlProcessor(
                             "MlProcessor: infer queue depth $pending for " +
                                 "${worker.descriptor.id}: window from buffer #${ctx.bufferId} dropped"
                         )
+                        reportQueueDrop()
                         return
                     }
                     if (worker.inferPendingCount.compareAndSet(pending, pending + 1)) break
@@ -728,6 +733,20 @@ class MlProcessor(
     private val mutableBufferingFlow = MutableStateFlow(false)
     val isBuffering: StateFlow<Boolean> = mutableBufferingFlow.asStateFlow()
 
+    /**
+     * Emits once per overload drop (preprocess or inference queue full under
+     * [MlOverflowPolicy.DropIfFull]). Never blocks the emitter; bursts coalesce.
+     */
+    private val mutableQueueDrops = MutableSharedFlow<Unit>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val queueDrops: SharedFlow<Unit> = mutableQueueDrops.asSharedFlow()
+
+    private fun reportQueueDrop() {
+        mutableQueueDrops.tryEmit(Unit)
+    }
+
     @Volatile
     private var ringFillForUi: Int = 0
 
@@ -895,6 +914,7 @@ class MlProcessor(
                         "MlProcessor live queue depth $pending: buffer #$bufferId dropped " +
                             "(${owned.size} samples)"
                     )
+                    reportQueueDrop()
                     return false
                 }
                 if (pendingRawCount.compareAndSet(pending, pending + 1)) break

@@ -4,7 +4,7 @@
   "kind": "spectrogram_tflite",
   "sampleRateHz": 256000,
   "windowSamples": 64000,
-  "overlapFraction": 0.25,
+  "overlapFraction": 0.10,
   "minSampleRateHz": 256000,
   "detectionThreshold": 0.1,
   "enableSuppressionsButton": false,
@@ -16,7 +16,7 @@
   },
   "stft": {
     "fftSize": 512,
-    "hopSamples": 128,
+    "hopSamples": 256,
     "window": "hann",
     "firstFrequencyBin": 30
   }

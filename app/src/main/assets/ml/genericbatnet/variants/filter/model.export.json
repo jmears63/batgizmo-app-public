@@ -1,9 +1,11 @@
 {
-  "checkpoint": "/home/jmears/src/GenericBatNet/built_artifacts/build-2026-12-22_090345/model.pt",
+  "checkpoint": "/home/jmears/src/GenericBatNet/built_artifacts/build-2026-12-28_231549/model.pt",
   "converter": "litert_torch",
-  "tflite": "/home/jmears/src/GenericBatNet/built_artifacts/build-2026-12-22_090345/model.tflite",
+  "tflite": "/home/jmears/src/GenericBatNet/built_artifacts/build-2026-12-28_231549/model.tflite",
   "network": "unet",
   "freq_head_bins": 227,
+  "half_freq_outputs": false,
+  "output_freq_bins": 227,
   "nyquist_hz": 128000.0,
   "sample_rate_hz": 256000,
   "chirp_types": [
@@ -255,12 +257,12 @@
       1,
       1,
       227,
-      497
+      249
     ],
     "sample_rate_hz": 256000,
     "duration_s": 0.25,
     "n_fft": 512,
-    "hop_length": 128,
+    "hop_length": 256,
     "f_min_hz": 15000.0,
     "min_bin_khz": 15.0,
     "note": "Training spectrogram layout (PCEN as in preprocessing); bins below f_min_hz already removed."
@@ -272,7 +274,7 @@
       "shape": [
         1,
         12,
-        497
+        249
       ],
       "chirp_types": [
         "hockeystick",
@@ -350,6 +352,6 @@
     1,
     1,
     227,
-    497
+    249
   ]
 }

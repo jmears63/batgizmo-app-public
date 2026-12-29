@@ -34,6 +34,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +65,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.WbTwilight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomAppBar
+import androidx.compose.material3.BottomAppBarDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -71,6 +73,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -98,6 +101,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -321,6 +325,32 @@ class SpectrogramUI(
 
     /** Record dot colour for manual recording (triggered uses the same dot with a bat overlay). */
     private val manualRecordDotColour = Color(0xFFE53935)
+
+    /** Button bar colour flashed when a live ML queue drops a request. */
+    private val mlDropFlashColour = Color(0xFF8A5A00)
+    private val mlDropFlashHoldMs = 150L
+    private val mlDropFlashFadeMs = 500
+
+    /** [base] blended towards [mlDropFlashColour] by [fraction] (0 = base, 1 = full flash). */
+    private fun mlDropFlashBlend(base: Color, fraction: Float): Color =
+        lerp(base, mlDropFlashColour, fraction)
+
+    /**
+     * Flash intensity (1 at a drop, fading to 0) driven by [UIModel.mlQueueDropFlow].
+     * Returned as State so only the composables that read it recompose per frame.
+     */
+    @Composable
+    private fun rememberMlDropFlashFraction(): State<Float> {
+        val fraction = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            model.mlQueueDropFlow.collectLatest {
+                fraction.snapTo(1f)
+                delay(mlDropFlashHoldMs)
+                fraction.animateTo(0f, tween(mlDropFlashFadeMs))
+            }
+        }
+        return fraction.asState()
+    }
 
     private val spectrogramGraph = SpectrogramGraph(model, uiState.rawPageRange)
     private val amplitudeGraph = AmplitudeGraph(model, uiState.rawPageRange)
@@ -553,6 +583,8 @@ class SpectrogramUI(
         }
         logSizeChecked = true
 
+        val mlDropFlash = rememberMlDropFlashFraction()
+
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             topBar = {
@@ -571,7 +603,8 @@ class SpectrogramUI(
                 ComposeBottomBar(
                     orientation,
                     appMode,
-                    uiState.liveMode
+                    uiState.liveMode,
+                    mlDropFlash
                 )
             }
 
@@ -588,7 +621,8 @@ class SpectrogramUI(
                 settingsVisible,
                 uiState.liveMode,
                 documentPickerLauncher,
-                onExitApp
+                onExitApp,
+                mlDropFlash
             )
         }
     }
@@ -605,7 +639,8 @@ class SpectrogramUI(
         settingsVisible: MutableState<Boolean>,
         liveMode: MutableIntState,
         documentPickerLauncher: ManagedActivityResultLauncher<Array<String>, List<Uri>>,
-        onExitApp: () -> Unit
+        onExitApp: () -> Unit,
+        mlDropFlash: State<Float>
     ) {
         // Timber.d("ComposeMiddle called")
         val scope = rememberCoroutineScope()
@@ -624,7 +659,8 @@ class SpectrogramUI(
                         appMode,
                         documentPickerLauncher,
                         settingsVisible,
-                        onExitApp
+                        onExitApp,
+                        mlDropFlash
                     )
                 }
             }
@@ -669,7 +705,8 @@ class SpectrogramUI(
                         appMode,
                         documentPickerLauncher,
                         settingsVisible,
-                        onExitApp
+                        onExitApp,
+                        mlDropFlash
                     )
                 }
             }
@@ -1215,10 +1252,16 @@ class SpectrogramUI(
     private fun ComposeBottomBar(
         orientation: MutableIntState,
         appMode: MutableIntState,
-        liveMode: MutableIntState
+        liveMode: MutableIntState,
+        mlDropFlash: State<Float>
     ) {
         if (orientation.intValue == Configuration.ORIENTATION_PORTRAIT) {
-            BottomAppBar {
+            BottomAppBar(
+                containerColor = mlDropFlashBlend(
+                    BottomAppBarDefaults.containerColor,
+                    mlDropFlash.value
+                )
+            ) {
                 ComposeButtonsHorizontal(liveMode, appMode)
             }
         }
@@ -1450,11 +1493,15 @@ class SpectrogramUI(
         appMode: MutableIntState,
         documentPickerLauncher: ManagedActivityResultLauncher<Array<String>, List<Uri>>,
         settingsVisible: MutableState<Boolean>,
-        onExitApp: () -> Unit
+        onExitApp: () -> Unit,
+        mlDropFlash: State<Float>
     ) {
         Column(
             modifier = Modifier
                 .fillMaxHeight()
+                .background(
+                    mlDropFlashBlend(MaterialTheme.colorScheme.background, mlDropFlash.value)
+                )
                 .padding(innerPadding),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally

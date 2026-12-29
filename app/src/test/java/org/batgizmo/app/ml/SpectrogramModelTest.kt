@@ -96,7 +96,7 @@ class SpectrogramModelTest {
     fun resolveOutputsLeavesHeadsUnresolvedForTypeHeatmapOnlyGraph() {
         val resolved = resolveSpectrogramOutputs(
             names = listOf("type_probs"),
-            shapes = listOf(intArrayOf(1, 4, 227, 497)),
+            shapes = listOf(intArrayOf(1, 4, 227, 249)),
             nBins = 155,
         )
         assertEquals(null, resolved.presenceIndex)
@@ -112,21 +112,21 @@ class SpectrogramModelTest {
     fun profilesGraphReadsTheSingleProfilesTensor() {
         val resolved = resolveSpectrogramOutputs(
             names = listOf("serving_default_output_0_output"),
-            shapes = listOf(intArrayOf(1, 12, 497)),
-            nBins = 497,
+            shapes = listOf(intArrayOf(1, 12, 249)),
+            nBins = 249,
         )
         assertEquals(0, resolved.profilesIndex)
         assertEquals(null, resolved.presenceIndex)
         assertEquals(setOf(0), resolved.consumedIndices)
-        assertEquals(4, profileTypeCount(intArrayOf(1, 12, 497), 497))
+        assertEquals(4, profileTypeCount(intArrayOf(1, 12, 249), 249))
     }
 
     @Test
     fun profilesGraphPrefersTheProfilesOutputName() {
         val resolved = resolveSpectrogramOutputs(
             names = listOf("aux", "profiles"),
-            shapes = listOf(intArrayOf(1, 4, 497), intArrayOf(1, 12, 497)),
-            nBins = 497,
+            shapes = listOf(intArrayOf(1, 4, 249), intArrayOf(1, 12, 249)),
+            nBins = 249,
         )
         assertEquals(1, resolved.profilesIndex)
         assertEquals(setOf(1), resolved.consumedIndices)

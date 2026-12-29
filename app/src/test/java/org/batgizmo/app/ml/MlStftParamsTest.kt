@@ -136,7 +136,7 @@ class MlStftParamsTest {
     }
 
     @Test
-    fun liveGenericBatNetClipIs497FramesAnd227FreqBins() {
+    fun liveGenericBatNetClipIs249FramesAnd227FreqBins() {
         val root = listOf(
             File("src/main/assets/ml/genericbatnet"),
             File("app/src/main/assets/ml/genericbatnet"),
@@ -145,9 +145,9 @@ class MlStftParamsTest {
         val stft = MlStftParams.fromJsonOrNull(family)!!
         val windowSamples = family.getInt("windowSamples")
         assertEquals(64_000, windowSamples)
-        assertEquals(128, stft.hopSamples)
+        assertEquals(256, stft.hopSamples)
         assertEquals(30, stft.firstFrequencyBin)
-        assertEquals(497, stft.nFrames(windowSamples))
+        assertEquals(249, stft.nFrames(windowSamples))
         assertEquals(227, stft.keptFreqBins())
         val preprocess = family.getJSONObject("preprocess")
         assertEquals(true, preprocess.optBoolean("pcen", false))

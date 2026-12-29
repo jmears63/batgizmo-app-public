@@ -24,6 +24,7 @@ package org.batgizmo.app.ml
 
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -151,6 +152,9 @@ class MlClient(
      * Infer-only work is [isBusy], not buffering.
      */
     val isBuffering: StateFlow<Boolean> = processor.isBuffering
+
+    /** One event per buffer or window dropped because a live ML queue was full. */
+    val queueDrops: SharedFlow<Unit> = processor.queueDrops
 
     private val mutableWillAcceptAudioFlow = MutableStateFlow(false)
     /**
