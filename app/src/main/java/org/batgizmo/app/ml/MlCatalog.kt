@@ -1133,6 +1133,8 @@ object MlCatalog {
         val gaussianSigmaTimeBins: Float,
         /** family.json `inferInstances`; omitted means [DEFAULT_INFER_INSTANCES]. */
         val inferInstances: Int,
+        /** family.json `allowGPU`; omitted means true. */
+        val allowGpu: Boolean,
     )
 
     private fun readFamilyJson(
@@ -1193,6 +1195,7 @@ object MlCatalog {
             subtractNoiseBaseline = preprocess.subtractNoiseBaseline,
             gaussianSigmaTimeBins = preprocess.gaussianSigmaTimeBins,
             inferInstances = inferInstances,
+            allowGpu = json.optBoolean("allowGPU", true),
         )
     }
 
@@ -1289,6 +1292,7 @@ object MlCatalog {
             gaussianSigmaTimeBins = family.gaussianSigmaTimeBins,
             peakParams = peakParams,
             inferInstances = family.inferInstances,
+            allowGpu = family.allowGpu,
         )
     }
 

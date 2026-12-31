@@ -47,11 +47,13 @@ class EmbedThenClassifyModel(
         }
         embedderSession = openCompiledSession(
             assets, paths.root, embeddingsPath, numThreads,
+            onGpu = descriptor.allowGpu,
         )
         embeddingDim = embedderSession.outputShapes[0][1]
 
         classifierSession = openCompiledSession(
             assets, paths.root, paths.classifierOrModel, numThreads,
+            onGpu = descriptor.allowGpu,
         )
         numClasses = classifierSession.outputShapes[0][1]
 

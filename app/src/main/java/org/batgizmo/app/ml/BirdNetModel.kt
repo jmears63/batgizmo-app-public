@@ -167,6 +167,7 @@ class BirdNetModel(
         return try {
             val session = openCompiledSession(
                 assets, descriptor.resourcePaths.root, relative, numThreads,
+                onGpu = descriptor.allowGpu,
             )
             try {
                 val inputShape = session.inputShapes[0]

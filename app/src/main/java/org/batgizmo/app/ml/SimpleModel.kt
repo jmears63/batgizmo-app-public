@@ -54,6 +54,7 @@ open class SimpleModel(
             paths.root,
             paths.classifierOrModel,
             numThreads,
+            onGpu = descriptor.allowGpu,
         )
         numClasses = descriptor.labelCatalog.size
         val outShape = session.outputShapes[0]

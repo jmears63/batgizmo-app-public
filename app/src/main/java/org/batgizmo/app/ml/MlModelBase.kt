@@ -119,6 +119,11 @@ data class MlModelDescriptor(
      * [DEFAULT_INFER_INSTANCES]. Always at least 1.
      */
     val inferInstances: Int = DEFAULT_INFER_INSTANCES,
+    /**
+     * When false, the model is compiled for the CPU only. From family.json
+     * `allowGPU`; omitted means true (GPU requested, with CPU fallback).
+     */
+    val allowGpu: Boolean = true,
 ) {
     init {
         require(inferInstances >= 1) {

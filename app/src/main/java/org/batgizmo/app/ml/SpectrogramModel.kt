@@ -102,6 +102,7 @@ abstract class SpectrogramModel(
             paths.classifierOrModel,
             numThreads,
             concreteInputShape = intArrayOf(1, 1, nFreqBins, nFrames),
+            onGpu = descriptor.allowGpu,
         )
         require(session.inputDataType == DataType.FLOAT32) {
             "spectrogram input must be float32 (model ${descriptor.id})"

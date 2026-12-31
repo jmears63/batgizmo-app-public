@@ -4,7 +4,7 @@
   "kind": "spectrogram_tflite",
   "sampleRateHz": 256000,
   "windowSamples": 64000,
-  "overlapFraction": 0.15,
+  "overlapFraction": 0.20,
   "minSampleRateHz": 256000,
   "detectionThreshold": 0.1,
   "enableSuppressionsButton": false,
