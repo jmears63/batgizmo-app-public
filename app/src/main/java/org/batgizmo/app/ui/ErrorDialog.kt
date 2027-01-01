@@ -45,7 +45,7 @@ fun ConfirmDialog(
     title: String,
     message: String,
     confirmText: String = "OK",
-    dismissText: String = "Cancel",
+    dismissText: String? = "Cancel",
     checkboxLabel: String? = null,
     checkboxChecked: Boolean = false,
     onCheckboxChange: ((Boolean) -> Unit)? = null,
@@ -57,9 +57,12 @@ fun ConfirmDialog(
                 Text(confirmText)
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(dismissText)
+        // A null dismissText gives an acknowledge-only dialog.
+        dismissButton = dismissText?.let {
+            {
+                TextButton(onClick = onDismiss) {
+                    Text(it)
+                }
             }
         },
         title = { Text(title) },

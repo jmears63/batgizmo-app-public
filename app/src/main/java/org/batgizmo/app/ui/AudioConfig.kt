@@ -47,9 +47,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -270,6 +270,18 @@ class AudioConfig {
                             }
                         ) { value ->
                             audioPlaybackMode.intValue = value
+                        }
+
+                        if (audioPlaybackMode.intValue ==
+                            Settings.AudioPlaybackModeOptions.SMART_HETERODYNE.value
+                        ) {
+                            Text(
+                                text = "Warning: use of smart heterodyne mode may result in jerky " +
+                                    "spectrogram updates on older and lower performance " +
+                                    "devices.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
                         }
 
                         if (audioOutputOptions.isNotEmpty()) {

@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -602,6 +603,14 @@ class UIModel(application: Application,
     )
     val mlQueueDropFlow: SharedFlow<Unit> = mutableMlQueueDropFlow.asSharedFlow()
     private var mlQueueDropCollectJob: Job? = null
+
+    /**
+     * Incremented each time the ML pipeline is rebuilt (a new [MlClient] is created, e.g. after
+     * a change of selected classifiers or the start of a smart mode). The UI restarts its ML
+     * overload grace period on each change.
+     */
+    private val mutableMlPipelineGenerationFlow = MutableStateFlow(0)
+    val mlPipelineGenerationFlow: StateFlow<Int> = mutableMlPipelineGenerationFlow.asStateFlow()
 
     /**
      * True when the Auto Id client will ingest audio at the current sample rate
@@ -2401,6 +2410,7 @@ class UIModel(application: Application,
                 }.also {
                     mlClient = it
                     attachMlActivityCollectorsLocked(it)
+                    mutableMlPipelineGenerationFlow.update { generation -> generation + 1 }
                 }
             }
             client.setOverflowPolicy(overflowPolicy)

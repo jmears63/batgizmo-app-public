@@ -26,6 +26,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.SystemClock
 import android.view.WindowManager
 import android.webkit.WebView
 import androidx.activity.compose.LocalActivity
@@ -276,6 +277,7 @@ class SpectrogramUI(
         val audioMode: MutableIntState = mutableIntStateOf(AudioMode.OFF.value),
         val showAudioConfig: MutableState<Boolean> = mutableStateOf(false),
         val showAudioFeedbackWarning: MutableState<Boolean> = mutableStateOf(false),
+        val showMlOverloadWarning: MutableState<Boolean> = mutableStateOf(false),
         val showReleaseNotes: MutableState<Boolean> = mutableStateOf(false),
         val audioSettingsAlreadyShown: MutableState<Boolean> = mutableStateOf(false),
         val heterodyneRef1kHz: MutableState<Int?> = mutableStateOf(null),
@@ -311,6 +313,7 @@ class SpectrogramUI(
             audioMode.intValue = AudioMode.OFF.value
             showAudioConfig.value = false
             showAudioFeedbackWarning.value = false
+            showMlOverloadWarning.value = false
             showReleaseNotes.value = false
             // Keep audioSettingsAlreadyShown across file open / mode reset so a short
             // press can reuse last settings; long-press still opens the modal. Cleared
@@ -330,6 +333,9 @@ class SpectrogramUI(
     private val mlDropFlashColour = Color(0xFF8A5A00)
     private val mlDropFlashHoldMs = 150L
     private val mlDropFlashFadeMs = 500
+
+    /** ML queue drops in this period after acquisition starts are startup transients. */
+    private val mlOverloadGracePeriodMs = 10_000L
 
     /** [base] blended towards [mlDropFlashColour] by [fraction] (0 = base, 1 = full flash). */
     private fun mlDropFlashBlend(base: Color, fraction: Float): Color =
@@ -865,6 +871,49 @@ class SpectrogramUI(
                 confirmText = "Start",
                 dismissText = "Not now",
                 checkboxLabel = "Don't show me this startup helper again",
+                checkboxChecked = dontShowAgain.value,
+                onCheckboxChange = { dontShowAgain.value = it },
+            )
+        }
+
+        // Warn if ML requests are dropped once acquisition, or the ML pipeline since its
+        // last rebuild, is past its start-up period.
+        val streaming = uiState.liveMode.intValue == LiveMode.STREAMING.value
+        val mlPipelineGeneration by model.mlPipelineGenerationFlow.collectAsState()
+        LaunchedEffect(streaming, mlPipelineGeneration) {
+            if (!streaming) return@LaunchedEffect
+            val startedMs = SystemClock.elapsedRealtime()
+            model.mlQueueDropFlow.collect {
+                val pastGracePeriod =
+                    SystemClock.elapsedRealtime() - startedMs >= mlOverloadGracePeriodMs
+                if (pastGracePeriod && !model.settings.suppressMlOverloadWarning) {
+                    uiState.showMlOverloadWarning.value = true
+                }
+            }
+        }
+
+        if (uiState.showMlOverloadWarning.value) {
+            val dontShowAgain = remember { mutableStateOf(false) }
+            val dismiss = {
+                uiState.showMlOverloadWarning.value = false
+                if (dontShowAgain.value) {
+                    // Persist the preference so the warning is not shown again.
+                    scope.launch {
+                        model.updateStoredSettings(
+                            model.settings.copy(suppressMlOverloadWarning = true)
+                        )
+                    }
+                }
+            }
+            ConfirmDialog(
+                onDismiss = dismiss,
+                onConfirm = dismiss,
+                title = "ML overload",
+                message = "ML processing appears to have exceeded the capacity of this " +
+                    "device. Consider disabling auto classifiers and avoid " +
+                    "\"smart\" features.",
+                dismissText = null,
+                checkboxLabel = "Don't show this again",
                 checkboxChecked = dontShowAgain.value,
                 onCheckboxChange = { dontShowAgain.value = it },
             )

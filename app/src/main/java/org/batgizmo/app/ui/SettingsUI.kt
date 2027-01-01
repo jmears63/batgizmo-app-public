@@ -656,6 +656,14 @@ class SettingsUI(private val model: UIModel) {
                                 )
                             }
                         }
+                        if (autoTriggerMode == Settings.AutoTriggerModeOptions.SMART.value) {
+                            Text(
+                                "Warning: use of smart triggering mode may result in jerky " +
+                                    "spectrogram updates on older and lower performance devices.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
                 }
 
@@ -779,6 +787,14 @@ class SettingsUI(private val model: UIModel) {
             }
 
             settingsSection(SettingsSection.AUTO_ID, expandedSections) {
+                item {
+                    Text(
+                        "Warning: on older and lower performance devices, selecting too many classifiers can result in jerky spectrogram updates. Select fewer classifiers and avoid \"smart\" features in that case.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
                 item {
                     key(autoIdEnabled) {
                         MyCheckbox(
@@ -1273,6 +1289,19 @@ class SettingsUI(private val model: UIModel) {
                         scope.launch {
                             model.updateStoredSettings(
                                 model.settings.copy(suppressHighRateMicOffer = value)
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    MyCheckbox(
+                        "Suppress ML overload warning",
+                        model.settings.suppressMlOverloadWarning
+                    ) { value: Boolean ->
+                        scope.launch {
+                            model.updateStoredSettings(
+                                model.settings.copy(suppressMlOverloadWarning = value)
                             )
                         }
                     }

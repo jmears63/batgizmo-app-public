@@ -88,6 +88,7 @@ data class Settings(
     var suppressAudioFeedbackWarning: Boolean = false,
     var suppressUpdateNotification: Boolean = false,
     var suppressHighRateMicOffer: Boolean = false,
+    var suppressMlOverloadWarning: Boolean = false,
     /** Shape preset for auto-tuned heterodyne tracking. */
     var autoHeterodyneMode: Int = AutoHeterodyneModeOptions.DEFAULT.value,
     /** Lower frequency limit (kHz) for auto heterodyne activity spans. */
@@ -947,6 +948,7 @@ data class Settings(
     private val keySuppressAudioFeedbackWarning = booleanPreferencesKey("suppressAudioFeedbackWarning")
     private val keySuppressUpdateNotification = booleanPreferencesKey("suppressUpdateNotification")
     private val keySuppressHighRateMicOffer = booleanPreferencesKey("suppressHighRateMicOffer")
+    private val keySuppressMlOverloadWarning = booleanPreferencesKey("suppressMlOverloadWarning")
     private val keyAutoHeterodyneMode = intPreferencesKey("autoHeterodyneMode")
     private val keyAutoHeterodyneLoMinKhz = intPreferencesKey("autoHeterodyneLoMinKhz")
     private val keyAutoHeterodyneLoMaxKhz = intPreferencesKey("autoHeterodyneLoMaxKhz")
@@ -1008,6 +1010,7 @@ data class Settings(
         prefs[keySuppressAudioFeedbackWarning] = suppressAudioFeedbackWarning
         prefs[keySuppressUpdateNotification] = suppressUpdateNotification
         prefs[keySuppressHighRateMicOffer] = suppressHighRateMicOffer
+        prefs[keySuppressMlOverloadWarning] = suppressMlOverloadWarning
         prefs[keyAutoHeterodyneMode] = AutoHeterodyneModeOptions.coerce(autoHeterodyneMode)
         val (loMinKhz, loMaxKhz) = normalizedAutoHeterodyneLoRange()
         autoHeterodyneLoMinKhz = loMinKhz
@@ -1126,6 +1129,8 @@ data class Settings(
             suppressUpdateNotification = requireNotNull(prefs[keySuppressUpdateNotification])
         if (prefs[keySuppressHighRateMicOffer] != null)
             suppressHighRateMicOffer = requireNotNull(prefs[keySuppressHighRateMicOffer])
+        if (prefs[keySuppressMlOverloadWarning] != null)
+            suppressMlOverloadWarning = requireNotNull(prefs[keySuppressMlOverloadWarning])
         if (prefs[keyAutoHeterodyneMode] != null)
             autoHeterodyneMode =
                 AutoHeterodyneModeOptions.coerce(requireNotNull(prefs[keyAutoHeterodyneMode]))
