@@ -11,6 +11,7 @@
   "liveSystem": true,
   "defaultVariantId": "genericbatnet/heatmap",
   "inferInstances": 1,
+  "allowGPU": true,
   "preprocess": {
     "pcen": true
   },

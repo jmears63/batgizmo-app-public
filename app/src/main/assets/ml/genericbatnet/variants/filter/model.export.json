@@ -1,7 +1,7 @@
 {
-  "checkpoint": "/home/jmears/src/GenericBatNet/built_artifacts/build-2026-12-29_234058/model.pt",
+  "checkpoint": "/home/jmears/src/GenericBatNet/built_artifacts/build-2027-01-01_005639/model.pt",
   "converter": "litert_torch",
-  "tflite": "/home/jmears/src/GenericBatNet/built_artifacts/build-2026-12-29_234058/model.tflite",
+  "tflite": "/home/jmears/src/GenericBatNet/built_artifacts/build-2027-01-01_005639/model.tflite",
   "network": "unet",
   "freq_head_bins": 227,
   "output_freq_bins": 114,
